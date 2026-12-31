@@ -16,6 +16,18 @@ const DATA={...bookData,...dictionaryData};
 const D=DATA.dict, LEX=DATA.lex, FRAG=DATA.fragments, $=id=>document.getElementById(id);
 /* Local HSK dictionary, imported texts and file parsing. */
 const HSK=(()=>{let rows=hskRows,words=new Map(),chars=new Map(),aliases=new Map();for(const r of rows){let m=r[7]?chars:words;if(!m.has(r[0])||!m.get(r[0])[2].length&&r[2].length)m.set(r[0],r);if(r[1]!==r[0]&&r[1].length===r[0].length&&!aliases.has(r[1]))aliases.set(r[1],r[0])}return {words,chars,aliases}})();
+// Resolve word and character independently. Never infer a word level from its characters.
+function hskRow(key,table=HSK.words){
+ return table.get(key)||table.get(HSK.aliases.get(key));
+}
+function checkLevel(key,e){
+ const row=hskRow(key),ch=hskRow(key,HSK.chars);
+ e.l2=row?.[3]||0;e.l3=row?.[4]||0;
+ if(row)e.charFallback=false;
+ if(ch)e.char=[ch[3],ch[4]];
+ return e
+}
+for(const [key,e] of Object.entries(LEX))checkLevel(key,e);
 function segmentImport(text){
  let simp='',trad='',tokens=[],i=0;const H=/[\u3400-\u9fff]/;
  while(i<text.length){let ch=text[i];if(!H.test(ch)){simp+=ch;trad+=ch;i++;continue}
@@ -23,7 +35,7 @@ function segmentImport(text){
  for(let len=Math.min(12,text.length-i);len>=1;len--){let q=text.slice(i,i+len),k=HSK.aliases.get(q)||q;if(!Array.from(q).every(c=>H.test(c)))continue;if(LEX[k]||HSK.words.has(k)){key=k;r=HSK.words.get(k);original=q;break}}
  if(!key){key=HSK.aliases.get(ch)||ch;original=ch;r=HSK.chars.get(key)}
  let entry=LEX[key];if(!entry){entry={s:key,t:r?.[1]||original,py:r?.[2]||[],l2:r&&!r[7]?r[3]:0,l3:r&&!r[7]?r[4]:0,pos:r?.[5]||'',pt:r?.[6]?.length?r[6]:['Tradução indisponível'],charFallback:!r||r[7]};if(r?.[7])entry.char=[r[3],r[4]];LEX[key]=entry}
- let t=entry.t&&entry.t.length===key.length?entry.t:original;let s=key.length===original.length?key:original;
+ checkLevel(key,entry);let t=entry.t&&entry.t.length===key.length?entry.t:original;let s=key.length===original.length?key:original;
  let py=entry.py?.length===s.length?entry.py:Array.from(s,c=>HSK.chars.get(c)?.[2]?.[0]||'');
  for(let j=0;j<t.length;j++){let c=t[j],sc=s[j],row=HSK.chars.get(sc);if(!D[c])D[c]=[row?.[2]?.[0]||py[j]||'',row?.[6]?.[0]||'Tradução indisponível','',sc];if(row&&!DATA.charLevels[sc])DATA.charLevels[sc]=[row[3],row[4]]}
  tokens.push([i,i+s.length,key,py]);simp+=s;trad+=t;i+=original.length
@@ -74,7 +86,7 @@ for (const item of DATA.builtinImports) {
 }
 let canStore=true, stored={};try{stored=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){canStore=false}
 let prefs={theme:'dark',size:31,leading:1.95,script:'simplified',focus:false,language:'zh',showKnown:true,pinyin:'off',...stored.prefs};
-prefs.theme=['dark','light','sepia'].includes(prefs.theme)?prefs.theme:'dark';prefs.size=Math.min(46,Math.max(20,Number(prefs.size)||31));prefs.leading=Math.min(2.5,Math.max(1.55,Number(prefs.leading)||1.95));prefs.script=prefs.script==='traditional'?'traditional':'simplified';prefs.language=prefs.language==='pt'?'pt':'zh';
+prefs.theme=prefs.theme==='dark'?'dark':'light';prefs.size=Math.min(46,Math.max(20,Number(prefs.size)||31));prefs.leading=Math.min(2.5,Math.max(1.55,Number(prefs.leading)||1.95));prefs.script=prefs.script==='traditional'?'traditional':'simplified';prefs.language=prefs.language==='pt'?'pt':'zh';
 let positions=stored.positions&&typeof stored.positions==='object'&&!Array.isArray(stored.positions)?stored.positions:{madman:{chapter:Number(stored.chapter)||0,ratio:Number(stored.ratio)||0}};
 for(const raw of (Array.isArray(stored.imports)?stored.imports:[])){if(validateRaw(raw)&&!BOOKS.some(b=>b.id===raw.id)){try{BOOKS.push(hydrateImport(raw))}catch(e){console.warn('Importação local não carregada',e)}}}
 let bookId=BOOKS.some(b=>b.id===stored.bookId)?stored.bookId:'madman';
@@ -90,7 +102,14 @@ const safe=(s)=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&g
 function store(){positions[bookId]={chapter,ratio:reading};try{localStorage.setItem(KEY,JSON.stringify({prefs,bookId,positions,chapter,ratio:reading,vocab,known,mastery,cards,activity,imports}));canStore=true;return true}catch(e){canStore=false;return false}}
 function scrollRatio(){let s=$('scroll'),max=s.scrollHeight-s.clientHeight;return max>0?Math.max(0,Math.min(1,s.scrollTop/max)):reading}
 function restoreRatio(r){let s=$('scroll');s.scrollTop=Math.max(0,Math.min(1,r))*Math.max(0,s.scrollHeight-s.clientHeight)}
-function applyPrefs(){$('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all'||prefs.mode==='study';pyBtn.setAttribute('aria-pressed',String(allOn));pyBtn.title=allOn?'Ocultar pinyin acima dos hanzi':'Mostrar pinyin acima dos hanzi'}}
+function applyPrefs(){
+ const root=document.documentElement;
+ for(const [key,name,lo,hi,fallback] of [['pySize','py-size',9,26,13],['gutter','gutter',8,64,24],['vertical','vertical',8,80,32],['paraGap','para-gap',0,60,24],['tracking','tracking',0,10,1]]){
+   prefs[key]=bounded(prefs[key]??fallback,lo,hi);
+   root.style.setProperty('--'+name,prefs[key]+'px');
+ }
+ document.querySelector('meta[name="theme-color"]').content=prefs.theme==='dark'?'#1d1d1e':'#ffffff';
+ $('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all';pyBtn.setAttribute('aria-pressed',String(allOn));pyBtn.title=allOn?'Ocultar pinyin acima dos hanzi':'Mostrar pinyin acima dos hanzi'}}
 function makeText(t,s,pi){const f=document.createDocumentFragment(), list=Array.from(prefs.script==='traditional'?t:s),orig=Array.from(t), tokens=pi>=0?CH[chapter].tokens[pi]:pi===-1?(CH[chapter].labelTokens||[]):pi===-2?BOOK.titleTokens:pi===-3?BOOK.authorTokens:[];let cursor=0;for(let i=0;i<list.length;i++){let c=list[i];if(han.test(orig[i])){let h=document.createElement('span');h.className='han';h.dataset.char=orig[i];h.dataset.index=i;h.dataset.p=pi;while(cursor<tokens.length&&tokens[cursor][1]<=i)cursor++;const tk=tokens[cursor];const k=tk&&tk[0]<=i&&i<tk[1]?tk[2]:s[i];h.dataset.knownKey=k;const syllable=tk?.[3]?.[i-tk[0]]||D[orig[i]]?.[0]||'';h.dataset.syllable=syllable;if(prefs.showKnown!==false&&known[k])h.classList.add('known-word');h.textContent=c;h.setAttribute('role','button');h.tabIndex=0;h.setAttribute('aria-label','Consultar '+c);f.append(h)}else f.append(document.createTextNode(c))}return f}
 function render(nextRatio=0){clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.replaceChildren();songStop();songIndex=Math.min(songIndex,CH[chapter].paras.length-1);if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
 let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=BOOK.kind==='song'?'Letra':'Seção '+(chapter+1);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
@@ -100,14 +119,50 @@ function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.
 function go(i,r=0){chapter=Math.max(0,Math.min(CH.length-1,i));render(r)}
 $('scroll').addEventListener('scroll',()=>{if(rendering)return;updateProgress();clearTimeout(saveTimer);saveTimer=setTimeout(store,180)},{passive:true});
 $('seek').addEventListener('input',e=>{let pos=Number(e.target.value)/1000*total,i=CH.length-1;for(let j=0;j<CH.length;j++){if(pos<start[j]+weights[j]){i=j;break}}let r=(pos-start[i])/weights[i];if(i===chapter){restoreRatio(r);reading=r;updateProgress(true);store()}else go(i,r)});
-$('prev').onclick=()=>go(chapter-1);$('next').onclick=()=>go(chapter+1);$('focus').onclick=()=>setFocus(true);$('focus-exit').onclick=()=>setFocus(false);if($('pinyin-toggle'))$('pinyin-toggle').onclick=()=>{const next=(prefs.pinyin==='all'||prefs.mode==='study')?'off':'all';adjust(()=>{prefs.pinyin=next;if(next==='off'&&prefs.mode==='study')prefs.mode='immersive';refreshRubies()});showToast(next==='all'?'Pinyin acima dos hanzi ativado':'Pinyin ocultado')};
+$('prev').onclick=()=>go(chapter-1);$('next').onclick=()=>go(chapter+1);$('focus').onclick=()=>setFocus(true);$('focus-exit').onclick=()=>setFocus(false);if($('pinyin-toggle'))$('pinyin-toggle').onclick=()=>{const next=prefs.pinyin==='all'?'off':'all';adjust(()=>{prefs.pinyin=next;refreshRubies()});showToast(next==='all'?'Pinyin acima dos hanzi ativado':'Pinyin ocultado')};
 function setFocus(v){let r=scrollRatio();prefs.focus=v;applyPrefs();requestAnimationFrame(()=>{restoreRatio(r);updateProgress();store()})}
 function showToast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2500)}
-function openPanel(type,title,subtitle=''){clearTextSelection();if($('overlay').hidden)previousFocus=document.activeElement;dialogType=type;$('overlay').classList.toggle('review-glass-mode',type==='review');panelMode(type);$('panel-title').textContent=title;$('panel-subtitle').textContent=subtitle;$('panel-subtitle').hidden=!subtitle;$('overlay').hidden=false;$('panel').replaceChildren();$('panel-actions').replaceChildren();$('panel-actions').hidden=true;$('panel').scrollTop=0;$('sheet').scrollTop=0;requestAnimationFrame(()=>{if(activePage){$('panel-title').tabIndex=-1;$('panel-title').focus({preventScroll:true})}else $('close').focus({preventScroll:true})})}
+function openPanel(type,title,subtitle=''){clearTextSelection();if($('overlay').hidden)previousFocus=document.activeElement;$('toast').hidden=true;dialogType=type;$('overlay').dataset.view=type;$('overlay').classList.toggle('review-glass-mode',type==='review');panelMode(type);$('panel-title').textContent=title;$('panel-subtitle').textContent=subtitle;$('panel-subtitle').hidden=!subtitle;$('overlay').hidden=false;$('panel').replaceChildren();$('panel-actions').replaceChildren();$('panel-actions').hidden=true;$('panel').scrollTop=0;$('sheet').scrollTop=0;requestAnimationFrame(()=>{if(activePage){$('panel-title').tabIndex=-1;$('panel-title').focus({preventScroll:true})}else $('close').focus({preventScroll:true})})}
 function closePanel(){let old=previousFocus;$('overlay').hidden=true;dialogType='';$('overlay').classList.remove('apex-page','review-glass-mode');document.body.classList.remove('page-open','dialog-open');activePage='';navActive('reading');if(active)active.classList.remove('is-active');active=null;selected=null;previousFocus=null;if(old&&old.isConnected)old.focus({preventScroll:true})}
 $('close').onclick=closePanel;$('overlay').addEventListener('click',e=>{if(e.target===$('overlay'))closePanel()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('overlay').hidden)closePanel();else if(hasNativeSelection())clearTextSelection();else if(prefs.focus)setFocus(false);return}if(!$('overlay').hidden&&e.key==='Tab'){const f=[...$('sheet').querySelectorAll('button:not(:disabled),input,a[href],summary')],first=f[0],last=f.at(-1);if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault()}else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault()}}else if($('overlay').hidden&&!e.shiftKey&&!hasNativeSelection()&&!['INPUT','BUTTON'].includes(document.activeElement.tagName)){if(e.key==='ArrowLeft'&&chapter>0)go(chapter-1);if(e.key==='ArrowRight'&&chapter<CH.length-1)go(chapter+1)}});
-function tapHan(h){if(active)active.classList.remove('is-active');active=h;h.classList.add('is-active');let pi=Number(h.dataset.p),i=Number(h.dataset.index),pair=pi>=0?CH[chapter].paras[pi]:pi===-2?BOOK.zhTitle:pi===-3?BOOK.author:[CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label];selectChar(h.dataset.char,pair,i)}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('overlay').hidden)closePanel();else if(rangeStart)cancelPick();else if(hasNativeSelection())clearTextSelection();else if(prefs.focus)setFocus(false);return}if(!$('overlay').hidden&&e.key==='Tab'){const f=[...$('sheet').querySelectorAll('button:not(:disabled),input,a[href],summary')],first=f[0],last=f.at(-1);if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault()}else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault()}}else if($('overlay').hidden&&!e.shiftKey&&!hasNativeSelection()&&!['INPUT','BUTTON'].includes(document.activeElement.tagName)){if(e.key==='ArrowLeft'&&chapter>0)go(chapter-1);if(e.key==='ArrowRight'&&chapter<CH.length-1)go(chapter+1)}});
+let rangeStart=null;
+const pickBar=document.createElement('div');pickBar.id='pick-bar';pickBar.hidden=true;
+pickBar.append('Toque na outra ponta do trecho',studyBtn('Cancelar',cancelPick));document.body.append(pickBar);
+function cancelPick(){
+ rangeStart=null;pickBar.hidden=true;
+ for(const h of document.querySelectorAll('.range-picked'))h.classList.remove('range-picked')
+}
+function paintRange(a,b){
+ for(const h of $('book').querySelectorAll('.chapter p .han')){
+  const p=+h.dataset.p,i=+h.dataset.index;
+  h.classList.toggle('range-picked',(p>a.pi||p===a.pi&&i>=a.a)&&(p<b.pi||p===b.pi&&i<b.b))
+ }
+}
+function translateRange(start,end){
+ if(start.pi>end.pi||start.pi===end.pi&&start.a>end.a)[start,end]=[end,start];
+ const groups=[];
+ for(let pi=start.pi;pi<=end.pi;pi++){
+   const txt=CH[chapter].paras[pi][prefs.script==='traditional'?0:1];
+   const a=pi===start.pi?start.a:0,b=pi===end.pi?end.b:txt.length;
+   groups.push({pi,a,b,txt,snippet:txt.slice(a,b)})
+ }
+ cancelPick();showTranslation({chapter,groups,selected:groups.map(g=>g.snippet).join('\n')})
+}
+function pickPhrase(pi,i){
+ const text=CH[chapter].paras[pi][1],stop=/[。！？!?…]/u;
+ let a=i,b=i+1;
+ while(a>0&&!stop.test(text[a-1]))a--;
+ while(b<text.length&&!stop.test(text[b-1]))b++;
+ while(b<text.length&&/[”’」』。！？]/u.test(text[b]))b++;
+ translateRange({pi,a,b},{pi,a,b})
+}
+function tapHan(h){
+ if(rangeStart&&+h.dataset.p>=0){
+  const pi=+h.dataset.p,[a,b]=tokenAt(CH[chapter].paras[pi],+h.dataset.index);
+  translateRange(rangeStart,{pi,a,b});return
+ }
+ if(active)active.classList.remove('is-active');active=h;h.classList.add('is-active');let pi=Number(h.dataset.p),i=Number(h.dataset.index),pair=pi>=0?CH[chapter].paras[pi]:pi===-2?BOOK.zhTitle:pi===-3?BOOK.author:[CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label];selectChar(h.dataset.char,pair,i)}
 $('book').addEventListener('click',e=>{if(prefs.language==='pt'||hasNativeSelection()||Date.now()<suppressHanUntil)return;let h=e.target.closest('.han');if(h)tapHan(h)});$('book').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('han')){e.preventDefault();tapHan(e.target)}});
 const PHRASES=`
 今天|jīn tiān|hoje
@@ -401,8 +456,13 @@ function renderChar(){
  if(defs.length>1)hero.innerHTML+='<div class="study-subtitle" style="margin-top:12px">Outros sentidos</div>'+sensesHTML(defs.slice(1));
  if(w?.entry.charFallback){let note=document.createElement('p');note.className='study-note';note.textContent='Caractere isolado; sem nível de palavra confirmado.';hero.append(note)}
  panel.append(hero);
- if(w){let pi=CH[chapter].paras.findIndex(p=>p===s.pair);let c=wordContext(w,s.pair,pi);if(pi>=0){let ctx=studySection('No contexto','<div class="translation-context-zh">'+safe(c.zh)+'</div><div class="translation-context-py">'+pyHTML(c.py)+'</div><div class="translation-context">'+safe(c.pt||'Tradução de frase não fornecida')+'</div>');panel.append(ctx)}panel.append(masterControl(w))}
- let charEnt=LEX[s.pair[1][s.i]];
+ if(w){let pi=CH[chapter].paras.findIndex(p=>p===s.pair);let c=wordContext(w,s.pair,pi);if(pi>=0){let ctx=studySection('No contexto','<div class="translation-context-zh">'+safe(c.zh)+'</div><div class="translation-context-py">'+pyHTML(c.py)+'</div><div class="translation-context">'+safe(c.pt||'Tradução de frase não fornecida')+'</div>');const actions=document.createElement('div');actions.className='phrase-tools';
+ actions.append(studyBtn('Traduzir frase',()=>pickPhrase(pi,s.i)),studyBtn('Selecionar trecho',()=>{
+   closePanel();rangeStart={pi,a:w.a,b:w.b};paintRange(rangeStart,rangeStart);
+   $('pick-bar').hidden=false
+ }));
+ panel.append(actions,ctx)}panel.append(masterControl(w))}
+ let charEnt=checkLevel(s.pair[1][s.i],{});
  const charDetail=studyDisclosure('Detalhes do caractere',false);if(w&&w.b-w.a>1){const summary=charDetail.details.children[0];summary.innerHTML='<span class="compact-character"><span lang="zh">'+safe(s.shown)+'</span> '+toneHTML(s.py)+' <span class="compact-character-meaning">'+safe(s.meaning)+'</span></span>'}
  charDetail.content.innerHTML='<div class="study-character"><div class="mini-glyph" lang="zh">'+safe(s.shown)+'</div><div><div>'+toneHTML(s.py)+'</div><div class="mini-meaning">'+safe(s.meaning)+'</div><div class="study-subtitle">'+(s.shown!==s.ch?'Tradicional: '+safe(s.ch):d[3]!==s.ch?'Simplificado: '+safe(d[3]):'')+'</div>'+(charEnt?.char?'<div class="study-subtitle">Nível do caractere</div>'+levelHTML(charEnt,'char'):'')+(s.alt?'<div class="alt">Outras leituras: '+altReadingHTML(s.alt)+'</div>':'')+'</div></div>';
  if(!w||w.b-w.a===1)charDetail.details.open=false;
@@ -452,8 +512,14 @@ $('toc').onclick=libraryPanel;
 function settingChoices(container,title,values,current,callback){let area=document.createElement('div');area.className='field';let label=document.createElement('div');label.className='field-title';label.textContent=title;let row=document.createElement('div');row.className='choices';values.forEach(([k,v])=>{let b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',String(k===current));b.onclick=()=>{callback(k);for(let el of row.children)el.setAttribute('aria-pressed',String(el===b))};row.append(b)});area.append(label,row);container.append(area)}
 function settingRange(container,title,min,max,step,value,fmt,callback){let area=document.createElement('div');area.className='field';let label=document.createElement('label');let inp=document.createElement('input');inp.type='range';inp.id='range-'+title.replaceAll(' ','-');inp.min=min;inp.max=max;inp.step=step;inp.value=value;label.htmlFor=inp.id;let span=document.createElement('span');span.textContent=fmt(value);label.append(title,span);inp.oninput=()=>{span.textContent=fmt(Number(inp.value));callback(Number(inp.value))};area.append(label,inp);container.append(area)}
 function adjust(fn,redraw=false){let r=scrollRatio();fn();applyPrefs();if(redraw)render(r);else requestAnimationFrame(()=>{restoreRatio(r);updateProgress();store()})}
-$('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');settingChoices(p,'Pinyin acima dos hanzi',[['off','Oculto'],['unknown','Desconhecidas'],['all','Sempre']],prefs.pinyin||'off',v=>adjust(()=>{prefs.pinyin=v;refreshRubies()}));settingChoices(p,'Modo de leitura',[['immersive','Imersão'],['assisted','Assistido'],['study','Estudo']],prefs.mode,v=>adjust(()=>{prefs.mode=v;prefs.pinyin=v==='study'?'all':v==='assisted'?'unknown':'off'},true));p.append(note('Ative o pinyin acima de cada hanzi a qualquer momento pelo botão Pīn no topo ou escolha o modo completo abaixo.'));let toc=studyBtn('Sumário',tableOfContents);p.append(toc);settingChoices(p,'Tema',[['dark','Escuro'],['light','Claro'],['sepia','Sépia']],prefs.theme,v=>adjust(()=>prefs.theme=v));settingChoices(p,'Escrita',[['simplified','简体 Simplificado'],['traditional','繁體 Tradicional']],prefs.script,v=>adjust(()=>prefs.script=v,true));settingRange(p,'Tamanho da letra',20,46,1,prefs.size,v=>v+' px',v=>adjust(()=>prefs.size=v));settingRange(p,'Espaçamento',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);p.append(line)};
-$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>O leitor funciona offline. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
+$('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');settingChoices(p,'Pinyin acima dos hanzi',[['off','Oculto'],['unknown','Desconhecidas'],['all','Sempre']],prefs.pinyin||'off',v=>{adjust(()=>{prefs.pinyin=v},true);$('settings').click()});settingChoices(p,'Modo de leitura',[['immersive','Imersão'],['assisted','Assistido'],['study','Estudo']],prefs.mode,v=>{adjust(()=>{prefs.mode=v;prefs.pinyin=v==='study'?'all':v==='assisted'?'unknown':'off'},true);$('settings').click()});p.append(note('Ative o pinyin acima de cada hanzi a qualquer momento pelo botão Pīn no topo ou escolha o modo completo abaixo.'));let toc=studyBtn('Sumário',tableOfContents);p.append(toc);settingChoices(p,'Tema',[['dark','Escuro'],['light','Branco']],prefs.theme,v=>adjust(()=>prefs.theme=v));settingChoices(p,'Escrita',[['simplified','简体 Simplificado'],['traditional','繁體 Tradicional']],prefs.script,v=>adjust(()=>prefs.script=v,true));const preview=document.createElement('div');preview.className='type-preview';
+ preview.innerHTML='<ruby lang="zh">学<rt>xué</rt>习<rt>xí</rt>中<rt>zhōng</rt>文<rt>wén</rt></ruby>';
+ p.append(preview);
+ for(const [k,title,min,max] of [['size','Hanzi',20,46],['pySize','Pinyin',9,26],['gutter','Margens laterais',8,64],['vertical','Margens superior e inferior',8,80],['tracking','Entre caracteres',0,10],['paraGap','Entre parágrafos',0,60]]){
+   settingRange(p,title,min,max,1,prefs[k],v=>v+' px',v=>adjust(()=>prefs[k]=v))
+ }
+ settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);p.append(line)};
+$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
 
 let vocabView='known';
 function vocabPanel(view=vocabView){
@@ -487,6 +553,7 @@ function joinTranslation(segments){return segments.map(x=>x[2]).join(' ').replac
 let pendingSelection=null,selectionTimer=null,pointerDown=null,suppressHanUntil=0,selectionActionPressed=false;
 function hasNativeSelection(){const s=window.getSelection?.();return !!s&&!s.isCollapsed&&!!s.toString().trim()}
 function clearTextSelection(){
+ cancelPick();
  clearTimeout(selectionTimer);pendingSelection=null;
  const action=$('selection-action');if(action)action.hidden=true;
  const s=window.getSelection?.();
@@ -505,7 +572,12 @@ function readSelection(){
    if(node!==el&&!el.contains(node))return fallback;
    let a=document.createRange();a.selectNodeContents(el);a.setEnd(node,offset);return a.toString().length
   };
-  const a=within(r.startContainer,r.startOffset,0),b=within(r.endContainer,r.endOffset,txt.length);
+  let a=within(r.startContainer,r.startOffset,0),b=within(r.endContainer,r.endOffset,txt.length);
+  if(b<=a)continue;
+  for(const t of CH[chapter].tokens[+el.dataset.para]){
+    if(t[0]<a&&a<t[1])a=t[0];
+    if(t[0]<b&&b<t[1])b=t[1];
+  }
   if(b<=a)continue;
   const snippet=txt.slice(a,b);if(!han.test(snippet))continue;
   groups.push({pi:Number(el.dataset.para),a,b,txt,snippet})
@@ -636,7 +708,7 @@ function setMaster(w,n){
 function refreshRubies(){for(const h of $('book').querySelectorAll('.han[data-known-key]')){
  const k=h.dataset.knownKey,st=stage(k);
  for(let n=1;n<=3;n++)h.classList.toggle('master-'+n,prefs.showKnown!==false&&st===n);
- const p=h.dataset.syllable;const showPy=prefs.pinyin==='all'||(prefs.pinyin==='unknown'&&st<4)||(prefs.pinyin!=='off'&&(prefs.mode==='study'||(prefs.mode==='assisted'&&st<4)));if(p&&showPy){h.dataset.ruby=p;h.dataset.tone=String(toneNumber(p))}else{delete h.dataset.ruby;delete h.dataset.tone}
+ const p=h.dataset.syllable;const showPy=prefs.pinyin==='all'||(prefs.pinyin==='unknown'&&st<4);if(p&&showPy){h.dataset.ruby=p;h.dataset.tone=String(toneNumber(p))}else{delete h.dataset.ruby;delete h.dataset.tone}
 }}
 function masterControl(w){let section=studySection('Domínio da palavra',''),row=document.createElement('div');row.className='master-scale';
  MASTER.forEach((label,n)=>{let b=studyBtn(label,()=>{setMaster(w,n);for(let i=0;i<row.children.length;i++)row.children[i].setAttribute('aria-pressed',String(i===stage(w.key)));showToast(label)});b.setAttribute('aria-pressed',String(stage(w.key)===n));row.append(b)});section.append(row);return section}
@@ -657,7 +729,7 @@ function panelMode(type){let page=['library','review','dashboard','import','back
  activePage=page?type:'';if(page)songStop();navActive(type)}
 function navActive(type){let v=type==='library'||type==='import'||type==='backup'?'library':type==='review'||type==='vocab'?'review':type==='dashboard'?'dashboard':'reading';
  for(const b of document.querySelectorAll('#apex-nav button'))b.setAttribute('aria-current',String(b.dataset.page===v))}
-function cover(b){let c=b.kind==='song'?'song':b.imported?'imported':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman';return '<div class="library-cover '+c+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1].slice(0,16))+'</span><span class="cover-author">'+(b.kind==='song'?'♫':b.imported?'阅读':'鲁迅')+'</span></div>'}
+function cover(b){let c=b.kind==='song'?'song':b.imported?'imported':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman';return '<div class="library-cover '+c+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1].slice(0,16))+'</span><span class="cover-author">'+safe(b.creator?.split(' · ')[0]||'鲁迅')+'</span></div>'}
 const bookCounts=new Map();
 function counts(b){if(bookCounts.has(b.id))return bookCounts.get(b.id);let map=new Map(),dist=[0,0,0,0],n=0;
  for(const c of b.chapters)for(const line of c.tokens)for(const t of line){let k=t[2],level=LEX[k]?.l2||0;map.set(k,(map.get(k)||0)+1);dist[level===0?3:level<=2?0:level<=4?1:2]++;n++}
@@ -716,14 +788,14 @@ function ankiSchedule(rawCard,g,now=Date.now()){
       state=state==='relearning'?'relearning':'learning';
       const curMin=steps[Math.min(step,steps.length-1)];
       const nextMin=steps[Math.min(step+1,steps.length-1)];
-      dueMs=Math.round((step===0&&steps.length>1?(curMin+nextMin)/2:curMin*1.5))*60000;
+      dueMs=Math.round((step===0&&steps.length>1?(curMin+nextMin)/2:step===0?curMin*1.5:curMin))*60000;
     }else if(g===3){
       if(step+1<steps.length){
         step+=1;state=state==='relearning'?'relearning':'learning';
         dueMs=steps[step]*60000;
       }else{
         state='review';step=0;
-        ivl=c.state==='relearning'?Math.max(1,Math.round((ivl||1)*0.5)):ANKI_GRAD_DAYS;
+        ivl=c.state==='relearning'?Math.max(1,ivl):ANKI_GRAD_DAYS;
         dueMs=ivl*APEX_DAY;
       }
     }else{
@@ -793,20 +865,20 @@ function seedFromCurrentChapter(limit=8){
     for(const tk of toks){
       if(added>=limit)break;
       const k=tk[2],e=LEX[k];
-      if(!e||cards[k]||stage(k)===4)continue;
+      if(!e||cards[k]||stage(k)===4||(!e.l2&&!e.l3))continue;
+      if(seedLevel!=='all'&&e[seedLevel.split(':')[0]]!==Number(seedLevel.split(':')[1]))continue;
       const w={key:k,py:tk[3],entry:e,trad:e.t||e.trad||k};
-      const zh=pair[prefs.script==='traditional'?0:1];
-      const pt=joinTranslation(ch.translation[pi])||'';
-      cards[k]={key:k,py:tk[3],meaning:wordSenses(w)[0]||'',context:{zh,pt,book:BOOK.title},due:Date.now(),ease:2.5,ivl:0,step:0,s:0,d:0,last:0,reps:0,lapses:0,state:'new'};
+      const context=wordContext({...w,a:tk[0],b:tk[1]},pair,pi);
+      cards[k]={key:k,py:tk[3],meaning:wordSenses(w)[0]||'',context,due:Date.now(),ease:2.5,ivl:0,step:0,s:0,d:0,last:0,reps:0,lapses:0,state:'new'};
       added++;
     }
   }
   if(added){store();showToast('+'+added+' palavras da seção adicionadas ao baralho Anki')}
-  else showToast('Todas as palavras desta seção já estão no baralho ou dominadas');
+  else showToast('Nenhuma palavra HSK nova nesta seção');
   return added;
 }
 function rateCurrentCard(c,grade){
-  reviewUndoStack.push({key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0});
+  reviewUndoStack.push({key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0,prevMastered:dayStats().mastered||0});
   if(reviewUndoStack.length>30)reviewUndoStack.shift();
   const next=ankiSchedule(c,grade);
   cards[c.key]=next;
@@ -824,22 +896,52 @@ function undoLastReview(){
   const last=reviewUndoStack.pop();
   if(!last){showToast('Nada para desfazer');return}
   cards[last.key]=last.prev;
-  if(dayStats().reviews>0)dayStats().reviews--;
-  if(reviewSessionDone>0)reviewSessionDone--;
+  if(!last.buried){
+    if(last.prevStage!==stage(last.key)&&LEX[last.key])setMaster({key:last.key,entry:LEX[last.key],py:last.prev.py||[]},last.prevStage);
+    dayStats().reviews=last.prevReviews;dayStats().mastered=last.prevMastered;
+    reviewSessionDone=Math.max(0,reviewSessionDone-1)
+  }
   store();
   reviewKey=last.key;reviewRevealed=false;
   showToast('Última avaliação desfeita');
   reviewPanel(false);
 }
 function buryCard(c){
-  reviewUndoStack.push({key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0});
+  reviewUndoStack.push({buried:true,key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0,prevMastered:dayStats().mastered||0});
   const tmr=new Date();tmr.setDate(tmr.getDate()+1);tmr.setHours(4,0,0,0);
   cards[c.key]={...ankiNorm(c),due:tmr.getTime()};
   store();showToast('Cartão adiado para amanhã');reviewPanel(true);
 }
+let seedLevel='all';
+function chooseWords(){
+  openPanel('choose','Palavras da seção',BOOK.title);
+  const panel=$('panel'),list=document.createElement('div'),levels=document.createElement('select');
+  levels.className='apex-input';levels.setAttribute('aria-label','Nível HSK para estudar');
+  levels.add(new Option('Todos os níveis HSK','all'));
+  for(const v of [2,3])for(let i=1;i<=(v===2?6:7);i++)levels.add(new Option('HSK '+v+'.0 · '+hskLevel(i),'l'+v+':'+i));
+  levels.value=seedLevel;
+  const add=studyBtn('Adicionar',()=>{if(seedFromCurrentChapter(8))reviewPanel(true)},true);
+  function draw(){
+    seedLevel=levels.value;list.replaceChildren();
+    const [field,level]=seedLevel.split(':');
+    const keys=[...new Set(CH[chapter].tokens.flat().map(t=>t[2]))].filter(k=>{
+      const e=LEX[k];return e&&!cards[k]&&stage(k)!==4&&(seedLevel==='all'?e.l2||e.l3:e[field]===+level)
+    });
+    add.disabled=!keys.length;add.textContent='Adicionar '+Math.min(8,keys.length);
+    list.append(note(keys.length?'Próximas palavras da seção':'Nenhuma palavra nova neste nível e seção.'));
+    for(const k of keys.slice(0,8)){
+      const row=document.createElement('div');row.className='word-preview';
+      row.innerHTML='<strong lang="zh">'+safe(prefs.script==='traditional'?LEX[k].t||k:k)+'</strong> '+pyHTML(LEX[k].py||[])+'<small>'+safe(LEX[k].pt?.[0]||'')+'</small>';
+      list.append(row)
+    }
+  }
+  levels.onchange=draw;panel.append(levels,list);draw();studyActions([studyBtn('Voltar',()=>reviewPanel(false)),add]);
+}
+let queueOpen=false,nextReviewTimer,levelFilter='all';
 function reviewPanel(reset=true){
-  if(reset){reviewRevealed=false;reviewKey=''}
-  openPanel('review','Revisão Anki','Sistema SM-2 · Novos, Aprendendo e Revisar');
+  clearTimeout(nextReviewTimer);
+  if(reset){queueOpen=false;reviewRevealed=false;reviewKey=''}
+  openPanel('review','Revisão','');
   $('overlay').classList.add('review-glass-mode');
   const p=$('panel'),now=Date.now(),due=dueCards(),all=Object.values(cards).map(ankiNorm);
   const cntNew=due.filter(c=>(c.state||'new')==='new').length;
@@ -856,7 +958,7 @@ function reviewPanel(reset=true){
   const curState=curNorm?curNorm.state:'';
   const hudRow=document.createElement('div');hudRow.className='lg-hud-row';
   hudRow.innerHTML='<div class="lg-counts">'
-    +'<span class="lg-pill is-new'+(curState==='new'?' is-active':'')+'" title="Cartões novos"><i></i>'+cntNew+' novos</span>'
+    +'<span class="lg-pill is-new'+(curState==='new'?' is-active':'')+'" title="Cartões novos"><i></i>'+cntNew+(cntNew===1?' novo':' novos')+'</span>'
     +'<span class="lg-pill is-learn'+(curState==='learning'||curState==='relearning'?' is-active':'')+'" title="Em aprendizagem"><i></i>'+cntLearn+' aprendendo</span>'
     +'<span class="lg-pill is-rev'+(curState==='review'?' is-active':'')+'" title="Revisões programadas"><i></i>'+cntRev+' revisar</span>'
     +'</div>';
@@ -875,21 +977,23 @@ function reviewPanel(reset=true){
   if(!curNorm){
     const empty=document.createElement('div');empty.className='lg-card';
     const nextDue=all.length?Math.min(...all.map(c=>c.due)):0;
-    empty.innerHTML='<div class="lg-badge">'+(all.length?'✓ Parabéns · Baralho em dia':'Baralho Anki vazio')+'</div>'
-      +'<div class="lg-meaning">'+(all.length?'Todas as revisões de hoje foram concluídas':'Adicione palavras durante a leitura ou importe da seção atual')+'</div>'
-      +'<div class="lg-alt-senses">'+(all.length?'Próxima revisão: '+safe(new Date(nextDue).toLocaleString('pt-BR'))+' · '+reviewSessionDone+' revisões nesta sessão':'Toque em qualquer hanzi no texto para enviar ao Anki ou carregue 8 palavras da seção atual agora.')+'</div>';
+    empty.innerHTML='<div class="lg-badge">'+(all.length?'✓ Parabéns · Baralho em dia':'Baralho vazio')+'</div>'
+      +'<div class="lg-meaning">'+(all.length?'Nenhum cartão pendente agora':'Escolha suas primeiras palavras')+'</div>'
+      +'<div class="lg-alt-senses">'+(all.length?'Próxima revisão: '+safe(new Date(nextDue).toLocaleString('pt-BR'))+' · '+reviewSessionDone+' revisões nesta sessão':'Toque em uma palavra durante a leitura ou escolha até oito palavras da seção por nível HSK.')+'</div>';
     wrap.append(empty);
     const ctaRow=document.createElement('div');ctaRow.className='lg-toolbar';
-    const seedBtn=document.createElement('button');seedBtn.className='lg-reveal-btn';seedBtn.textContent='+ Importar 8 palavras da seção atual';seedBtn.onclick=()=>{if(seedFromCurrentChapter(8))reviewPanel(true)};
+    const seedBtn=document.createElement('button');seedBtn.className='lg-reveal-btn';seedBtn.textContent='Escolher palavras por HSK';seedBtn.onclick=chooseWords;
     const backBtn=document.createElement('button');backBtn.className='lg-chip-btn';backBtn.textContent='Voltar à leitura';backBtn.onclick=()=>selectBook(bookId);
     ctaRow.append(seedBtn,backBtn);
     if(all.length){const expBtn=document.createElement('button');expBtn.className='lg-chip-btn';expBtn.textContent='Exportar .CSV (Anki)';expBtn.onclick=exportReviewAnkiCSV;ctaRow.append(expBtn)}
+    if(reviewUndoStack.length)ctaRow.prepend(studyBtn('Desfazer',undoLastReview));
+    if(nextDue>now)nextReviewTimer=setTimeout(()=>{if(dialogType==='review')reviewPanel(true)},Math.min(2147483647,nextDue-now+100));
     wrap.append(ctaRow);
   }else{
     const entry=LEX[curNorm.key];
     const stateLabel=curNorm.state==='new'?'Novo':curNorm.state==='relearning'?'Reaprendendo':curNorm.state==='learning'?'Aprendendo':'Revisão';
     const stateColor=curNorm.state==='new'?'var(--anki-new)':curNorm.state==='review'?'var(--anki-rev)':'var(--anki-learn)';
-    const hskTag=entry&&(entry.l2||entry.l3)?'HSK '+(entry.l2||entry.l3):'Baralho';
+    const hskTag=hskText(entry);
     const card=document.createElement('div');card.className='lg-card';
 
     const meta=document.createElement('div');meta.className='lg-card-meta';
@@ -898,22 +1002,22 @@ function reviewPanel(reset=true){
       +'<span class="lg-badge">'+safe(hskTag)+'</span>';
     card.append(meta);
 
-    const hz=document.createElement('div');hz.className='lg-hanzi';hz.lang='zh-Hans';hz.textContent=curNorm.key;
+    const hz=document.createElement('div');hz.className='lg-hanzi';hz.lang=prefs.script==='traditional'?'zh-Hant':'zh-Hans';hz.textContent=prefs.script==='traditional'?entry?.t||curNorm.key:curNorm.key;
     card.append(hz);
 
     const audioRow=document.createElement('div');audioRow.className='lg-audio-row';
-    const hearWord=document.createElement('button');hearWord.className='lg-chip-btn';hearWord.textContent='🔊 Ouvir palavra';hearWord.onclick=()=>speak(curNorm.key);
+    const hearWord=document.createElement('button');hearWord.className='lg-chip-btn';hearWord.textContent='Ouvir palavra';hearWord.onclick=()=>speak(curNorm.key);
     audioRow.append(hearWord);
     if(curNorm.context?.zh){
-      const hearSent=document.createElement('button');hearSent.className='lg-chip-btn';hearSent.textContent='🔊 Frase';hearSent.onclick=()=>speak(curNorm.context.zh);
+      const hearSent=document.createElement('button');hearSent.className='lg-chip-btn';hearSent.textContent='Ouvir frase';hearSent.onclick=()=>speak(curNorm.context.zh);
       audioRow.append(hearSent);
     }
     card.append(audioRow);
 
     if(curNorm.context?.zh){
       const ctx=document.createElement('div');ctx.className='lg-context-box';
-      const escKey=curNorm.key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-      const zhHtml=safe(curNorm.context.zh).replace(new RegExp(escKey,'g'),'<mark>'+safe(curNorm.key)+'</mark>');
+      const displayKey=hz.textContent;const escKey=displayKey.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+      const zhHtml=safe(prefs.script==='traditional'?curNorm.context.trad||curNorm.context.zh:curNorm.context.zh).replace(new RegExp(escKey,'g'),'<mark>'+safe(displayKey)+'</mark>');
       ctx.innerHTML='<div class="lg-context-zh" lang="zh-Hans">'+zhHtml+'</div>'
         +(reviewRevealed&&curNorm.context?.pt?'<div class="lg-context-pt">'+safe(curNorm.context.pt)+'</div>':'');
       card.append(ctx);
@@ -929,7 +1033,7 @@ function reviewPanel(reset=true){
         +'<div class="lg-meaning">'+safe(mainMeaning)+'</div>'
         +(extraSenses.length?'<div class="lg-alt-senses">'+safe(extraSenses.join(' · '))+'</div>':'')
         +'<div class="lg-anki-stats"><span>Facilidade '+Math.round(curNorm.ease*100)+'%</span><span>·</span><span>'+curNorm.reps+' revisões</span><span>·</span><span>'+curNorm.lapses+' lapsos</span></div>';
-      card.append(back);
+      card.insertBefore(back,audioRow);card.insertBefore(div,back);
       wrap.append(card);
 
       const ratings=document.createElement('div');ratings.className='lg-ratings';
@@ -958,17 +1062,17 @@ function reviewPanel(reset=true){
     /* 3. Anki Utility Bar */
     const bar=document.createElement('div');bar.className='lg-toolbar';
     const undoBtn=document.createElement('button');undoBtn.className='lg-chip-btn';undoBtn.textContent='↶ Desfazer';undoBtn.disabled=!reviewUndoStack.length;undoBtn.onclick=undoLastReview;
-    const buryBtn=document.createElement('button');buryBtn.className='lg-chip-btn';buryBtn.textContent='⏭ Adiar hoje';buryBtn.onclick=()=>buryCard(curNorm);
-    const seedBtn=document.createElement('button');seedBtn.className='lg-chip-btn';seedBtn.textContent='+8 da seção';seedBtn.onclick=()=>{if(seedFromCurrentChapter(8))reviewPanel(false)};
+    const buryBtn=document.createElement('button');buryBtn.className='lg-chip-btn';buryBtn.textContent='Adiar até amanhã';buryBtn.onclick=()=>buryCard(curNorm);
+    const seedBtn=document.createElement('button');seedBtn.className='lg-chip-btn';seedBtn.textContent='Estudar por HSK';seedBtn.onclick=chooseWords;
     const expBtn=document.createElement('button');expBtn.className='lg-chip-btn';expBtn.textContent='Exportar Anki';expBtn.onclick=exportReviewAnkiCSV;
     bar.append(undoBtn,buryBtn,seedBtn,expBtn);
     wrap.append(bar);
   }
 
   /* 4. Liquid Glass Queue Browser */
-  const qPanel=document.createElement('div');qPanel.className='lg-queue-panel';
-  const qHead=document.createElement('div');qHead.className='lg-queue-head';
-  qHead.innerHTML='<h3>Baralho · '+all.length+' cartões</h3>';
+  const qPanel=document.createElement('details');qPanel.open=queueOpen;qPanel.ontoggle=()=>{if(qPanel.isConnected)queueOpen=qPanel.open};qPanel.className='lg-queue-panel';
+  const qHead=document.createElement('summary');qHead.className='lg-queue-head';
+  qHead.innerHTML='<h3>Baralho · '+all.length+(all.length===1?' cartão':' cartões')+'</h3>';
   qPanel.append(qHead);
 
   const qFilters=document.createElement('div');qFilters.className='lg-queue-filters';
@@ -978,8 +1082,16 @@ function reviewPanel(reset=true){
     qFilters.append(fb);
   }
   qPanel.append(qFilters);
+  const levels=document.createElement('select');levels.className='apex-input';levels.setAttribute('aria-label','Filtrar baralho por HSK');
+  levels.add(new Option('Todos os níveis','all'));
+  for(const v of [2,3])for(let n=1;n<=(v===2?6:7);n++)levels.add(new Option('HSK '+v+'.0 · '+hskLevel(n),'l'+v+':'+n));
+  levels.add(new Option('Sem nível de palavra','none'));levels.value=levelFilter;
+  levels.onchange=()=>{levelFilter=levels.value;queueOpen=true;reviewPanel(false)};
+  qPanel.append(levels);
 
   const filtered=all.filter(c=>{
+    const e=LEX[c.key], [field,level]=levelFilter.split(':');
+    if(levelFilter==='none'?(e?.l2||e?.l3):levelFilter!=='all'&&e?.[field]!==+level)return false;
     if(reviewFilter==='due')return c.due<=now;
     if(reviewFilter==='new')return c.state==='new';
     if(reviewFilter==='learning')return c.state==='learning'||c.state==='relearning';
@@ -996,7 +1108,7 @@ function reviewPanel(reset=true){
       const stTxt=c.state==='new'?'Novo':c.state==='review'?'Revisão':'Aprendendo';
       const dueTxt=c.due<=now?'Disponível agora':new Date(c.due).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
       item.innerHTML='<span class="lg-q-hanzi" lang="zh-Hans">'+safe(c.key)+'</span>'
-        +'<div class="lg-q-info"><small><strong>'+safe(c.meaning||'')+'</strong></small><small>'+stTxt+' · Ease '+Math.round(c.ease*100)+'% · '+safe(dueTxt)+'</small></div>';
+        +'<div class="lg-q-info"><small><strong>'+safe(c.meaning||'')+'</strong></small><small>'+stTxt+' · Facilidade '+Math.round(c.ease*100)+'% · '+safe(dueTxt)+'</small></div>';
       const rm=document.createElement('button');rm.className='lg-chip-btn';rm.textContent='Remover';
       rm.onclick=()=>{if(confirm('Remover "'+c.key+'" do baralho Anki?')){delete cards[c.key];store();reviewPanel(false)}};
       item.append(rm);
@@ -1008,8 +1120,8 @@ function reviewPanel(reset=true){
 }
 document.addEventListener('keydown',e=>{
   if(dialogType!=='review'||$('overlay').hidden||['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;
-  const due=dueCards();if(!due.length)return;
-  const cur=due.find(x=>x.key===reviewKey)||due[0];
+  const due=dueCards();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoLastReview();return}if(!due.length)return;
+  const cur=due.find(x=>x.key===reviewKey)||due[0];if(e.repeat||e.target.closest('button')&&['Enter',' '].includes(e.key))return;
   if((e.key===' '||e.key==='Enter')&&!reviewRevealed){e.preventDefault();reviewRevealed=true;reviewPanel(false)}
   else if(reviewRevealed&&['1','2','3','4'].includes(e.key)){e.preventDefault();rateCurrentCard(ankiNorm(cur),Number(e.key))}
   else if((e.key==='z'||e.key==='Z')&&(e.ctrlKey||e.metaKey||!e.shiftKey)){e.preventDefault();undoLastReview()}
