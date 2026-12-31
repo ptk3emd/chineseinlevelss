@@ -687,3 +687,7 @@ body:not(.focus) .selection-action,body:not(.focus) #pick-bar:not([hidden]),body
 .toc-list .num{min-width:0;overflow-wrap:anywhere}
 .toc-list .toc-row small{min-width:0;overflow-wrap:anywhere}
 
+
+/* Use stanza boundaries from each song's own data. */
+.book.lyrics.custom-stanzas .chapter p[data-para]{margin-top:0}
+.book.lyrics.custom-stanzas .chapter p[data-para].stanza-start{margin-top:1em}
