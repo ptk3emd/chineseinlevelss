@@ -7,14 +7,22 @@ async function loadJSON(path) {
   if (!response.ok) throw new Error(path + ': HTTP ' + response.status);
   return response.json();
 }
-const [bookData, dictionaryData, hskRows, threeBody] = await Promise.all([
+async function loadBras(){
+  const data=await loadJSON('./data/bras-cubas.json');
+  const chunks=await Promise.all(data.parts.map(p=>loadJSON('./data/'+p)));
+  data.book.chapters=chunks.flat();
+  if(data.book.chapters.length!==161)throw Error('Dados incompletos de Brás Cubas');
+  return data;
+}
+const [bookData, dictionaryData, hskRows, threeBody, bras] = await Promise.all([
   loadJSON('./data/books.json'),
   loadJSON('./data/dictionary.json'),
   loadJSON('./data/hsk.json'),
   loadJSON('./data/three-body.json').catch(error=>{
     console.warn('Não foi possível carregar O Problema dos Três Corpos',error);
     return null;
-  })
+  }),
+  loadBras().catch(error=>{console.warn('Não foi possível carregar Brás Cubas',error);return null;})
 ]);
 const DATA={...bookData,...dictionaryData};
 const D=DATA.dict, LEX=DATA.lex, FRAG=DATA.fragments, $=id=>document.getElementById(id);
@@ -89,18 +97,22 @@ for (const item of DATA.builtinImports) {
   BOOKS.push(book);
 }
 // Keep the chapter data separate and preserve existing dictionary entries.
-if(threeBody){
-  for(const [key,[t,py,pt]] of Object.entries(threeBody.lexicon)){
+for(const bundle of [threeBody,bras].filter(Boolean)){
+  for(const [key,[t,py,pt]] of Object.entries(bundle.lexicon)){
     if(!LEX[key])LEX[key]=checkLevel(key,{s:key,t,py,pt,pos:hskRow(key)?.[5]||'',charFallback:key.length===1&&!hskRow(key)});
   }
-  for(const [glyph,row] of Object.entries(threeBody.characters)){
+  for(const [glyph,row] of Object.entries(bundle.characters)){
     D[glyph]??=row;
     const char=hskRow(row[3],HSK.chars);
     if(char)DATA.charLevels[row[3]]??=[char[3],char[4]];
   }
-  BOOKS.push(threeBody.book);
+  BOOKS.push(bundle.book);
 }
 function isThreeBody(){return BOOK.id==='liu-cixin-san-ti-1-2'}
+function isBras(){return BOOK.id==='bras-cubas'}
+function numbered(){return isThreeBody()||isBras()}
+function chapterCaption(i){return BOOK.kind==='song'?'Letra':isBras()?(i===0?'Abertura':'Capítulo '+i): (isThreeBody()?'Capítulo ':'Seção ')+(i+1)}
+function chapterCount(){return isBras()?'160 capítulos + abertura':CH.length+(isThreeBody()?' capítulos':' seções')}
 let canStore=true, stored={};try{stored=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){canStore=false}
 let prefs={theme:'dark',size:31,leading:1.95,script:'simplified',focus:false,language:'zh',showKnown:true,pinyin:'off',...stored.prefs};
 prefs.theme=prefs.theme==='dark'?'dark':'light';prefs.size=Math.min(46,Math.max(20,Number(prefs.size)||31));prefs.leading=Math.min(2.5,Math.max(1.55,Number(prefs.leading)||1.95));prefs.script=prefs.script==='traditional'?'traditional':'simplified';prefs.language=prefs.language==='pt'?'pt':'zh';
@@ -128,14 +140,14 @@ function applyPrefs(){
  document.querySelector('meta[name="theme-color"]').content=prefs.theme==='dark'?'#1d1d1e':'#ffffff';
  $('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all';pyBtn.setAttribute('aria-pressed',String(allOn));pyBtn.title=allOn?'Ocultar pinyin acima dos hanzi':'Mostrar pinyin acima dos hanzi'}}
 function makeText(t,s,pi){const f=document.createDocumentFragment(), list=Array.from(prefs.script==='traditional'?t:s),orig=Array.from(t), tokens=pi>=0?CH[chapter].tokens[pi]:pi===-1?(CH[chapter].labelTokens||[]):pi===-2?BOOK.titleTokens:pi===-3?BOOK.authorTokens:[];let cursor=0;for(let i=0;i<list.length;i++){let c=list[i];if(han.test(orig[i])){let h=document.createElement('span');h.className='han';h.dataset.char=orig[i];h.dataset.index=i;h.dataset.p=pi;while(cursor<tokens.length&&tokens[cursor][1]<=i)cursor++;const tk=tokens[cursor];const k=tk&&tk[0]<=i&&i<tk[1]?tk[2]:s[i];h.dataset.knownKey=k;const syllable=tk?.[3]?.[i-tk[0]]||D[orig[i]]?.[0]||'';h.dataset.syllable=syllable;if(prefs.showKnown!==false&&known[k])h.classList.add('known-word');h.textContent=c;h.setAttribute('role','button');h.tabIndex=0;h.setAttribute('aria-label','Consultar '+c);f.append(h)}else f.append(document.createTextNode(c))}return f}
-function render(nextRatio=0){clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.replaceChildren();songStop();songIndex=Math.min(songIndex,CH[chapter].paras.length-1);if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(isThreeBody()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
-let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=BOOK.kind==='song'?'Letra':(isThreeBody()?'Capítulo ':'Seção ')+(chapter+1);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
+function render(nextRatio=0){clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.replaceChildren();songStop();songIndex=Math.min(songIndex,CH[chapter].paras.length-1);if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(numbered()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(isBras()||BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
+let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=chapterCaption(chapter);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
  const heading=document.createElement('h3');heading.className='pt-title';heading.textContent=prefs.language==='pt'?'Notas do capítulo':'注释 · Notas do capítulo';sect.append(heading)
 }
-if(!isThreeBody()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
-let end=document.createElement('div');end.className='chapter-end';let btn=document.createElement('button');btn.className='secondary';btn.textContent=chapter<CH.length-1?(isThreeBody()?'Próximo capítulo →':'Próxima seção →'):'Concluir leitura';btn.onclick=()=>{if(chapter<CH.length-1){go(chapter+1,0)}else{reading=1;restoreRatio(1);updateProgress(true);store();showToast('Leitura concluída!');btn.textContent='✓ Leitura concluída';btn.disabled=true}};end.append(btn);if(chapter===CH.length-1){let lib=document.createElement('button');lib.className='secondary';lib.textContent='Biblioteca';lib.onclick=libraryPanel;end.append(lib)}b.append(end);
+if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
+let end=document.createElement('div');end.className='chapter-end';let btn=document.createElement('button');btn.className='secondary';btn.textContent=chapter<CH.length-1?(numbered()?'Próximo capítulo →':'Próxima seção →'):'Concluir leitura';btn.onclick=()=>{if(chapter<CH.length-1){go(chapter+1,0)}else{reading=1;restoreRatio(1);updateProgress(true);store();showToast('Leitura concluída!');btn.textContent='✓ Leitura concluída';btn.disabled=true}};end.append(btn);if(chapter===CH.length-1){let lib=document.createElement('button');lib.className='secondary';lib.textContent='Biblioteca';lib.onclick=libraryPanel;end.append(lib)}b.append(end);
 $('prev').disabled=chapter===0;$('next').disabled=chapter===CH.length-1;reading=Math.max(0,Math.min(1,nextRatio));requestAnimationFrame(()=>{restoreRatio(reading);requestAnimationFrame(()=>{rendering=false;updateProgress(true);store()})})}
-function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.min(total,start[chapter]+weights[chapter]*reading),pct=Math.round(n/total*100);$('section-label').textContent=BOOK.kind==='song'?'Letra':(isThreeBody()?'Capítulo ':'Seção ')+(chapter+1)+' de '+CH.length;$('pct').textContent=pct+'%';$('seek').value=Math.round(n/total*1000);$('seek').setAttribute('aria-valuetext',pct+'% do livro')}
+function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.min(total,start[chapter]+weights[chapter]*reading),pct=Math.round(n/total*100);$('section-label').textContent=chapterCaption(chapter)+(BOOK.kind==='song'||isBras()&&chapter===0?'':' de '+(isBras()?160:CH.length));$('pct').textContent=pct+'%';$('seek').value=Math.round(n/total*1000);$('seek').setAttribute('aria-valuetext',pct+'% do livro')}
 function go(i,r=0){chapter=Math.max(0,Math.min(CH.length-1,i));render(r)}
 $('scroll').addEventListener('scroll',()=>{if(rendering)return;updateProgress();clearTimeout(saveTimer);saveTimer=setTimeout(store,180)},{passive:true});
 $('seek').addEventListener('input',e=>{let pos=Number(e.target.value)/1000*total,i=CH.length-1;for(let j=0;j<CH.length;j++){if(pos<start[j]+weights[j]){i=j;break}}let r=(pos-start[i])/weights[i];if(i===chapter){restoreRatio(r);reading=r;updateProgress(true);store()}else go(i,r)});
@@ -508,10 +520,15 @@ function selectBook(id){
  applyPrefs();render(reading);
 }
 function tableOfContents(){
- openPanel('toc','Sumário',BOOK.title+' · '+(BOOK.kind==='song'?'Letra':CH.length+(isThreeBody()?' capítulos':' seções')));
+ openPanel('toc','Sumário',BOOK.title+' · '+(BOOK.kind==='song'?'Letra':chapterCount()));
+ const panel=$('panel');
+ let search=null;
+ if(isBras()){search=input('Buscar capítulo por número ou título');search.type='search';search.setAttribute('aria-label','Buscar capítulo');panel.append(search)}
  let list=document.createElement('div');list.className='toc-list';
- CH.forEach((c,i)=>{let b=document.createElement('button');b.className='toc-row';b.setAttribute('aria-current',String(chapter===i));b.innerHTML='<span class="num" lang="zh">'+safe(BOOK.kind==='song'?'歌词':c.label)+'</span><small>'+(BOOK.kind==='song'?'Letra':isThreeBody()?safe(c.labelPt):'Seção '+(i+1))+'</small>'+(chapter===i?'<span class="tick">●</span>':'');b.onclick=()=>{closePanel();go(i)};list.append(b)});
- $('panel').append(list);studyActions([studyBtn('Voltar à biblioteca',libraryPanel)])
+ CH.forEach((c,i)=>{let b=document.createElement('button');b.className='toc-row';b.setAttribute('aria-current',String(chapter===i));b.innerHTML='<span class="num" lang="zh">'+safe(BOOK.kind==='song'?'歌词':isBras()?((i?i+'. ':'')+c.label):c.label)+'</span><small>'+(BOOK.kind==='song'?'Letra':numbered()?safe(c.labelPt):'Seção '+(i+1))+'</small>'+(chapter===i?'<span class="tick">●</span>':'');b.onclick=()=>{closePanel();go(i)};list.append(b)});
+ panel.append(list);
+ if(search)search.oninput=()=>{const q=search.value.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();Array.from(list.children).forEach((b,i)=>{const title=(CH[i].labelPt+' '+CH[i].label).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();b.hidden=!!q&&(!/^\d+$/.test(q)?!title.includes(q):i!==Number(q))})};
+ studyActions([studyBtn('Voltar à biblioteca',libraryPanel)])
 }
 function libraryPanel(){return libraryPage();}
 function legacyLibraryPanel(){
@@ -524,6 +541,7 @@ function legacyLibraryPanel(){
   let pct=progressOf(b),card=document.createElement('button');card.className='library-item';card.setAttribute('aria-label',b.title+', '+pct+'% lido');card.setAttribute('aria-current',String(b.id===bookId));
   card.innerHTML='<div class="library-cover '+(b.kind==='song'?'song':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman')+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1])+'</span><span class="cover-author">'+(b.kind==='song'?'♫':'鲁迅')+'</span></div><div class="library-info"><div class="library-title">'+safe(b.title)+'</div><div class="library-meta">'+safe(b.creator||'Lu Xun · '+b.year)+'</div><div class="library-description">'+safe(b.summary)+'</div><div class="library-track" role="progressbar" aria-label="Progresso" aria-valuenow="'+pct+'" aria-valuemin="0" aria-valuemax="100"><span style="width:'+pct+'%"></span></div><div class="library-meta library-status">'+(pct===100?'Concluído':pct>0?'Continuar · '+pct+'%':'Começar leitura')+'</div></div>';
   card.onclick=()=>selectBook(b.id);shelf.append(card);
+ if(b.id==='bras-cubas'){const links=document.createElement('div');links.className='apex-actions';links.append(studyBtn('Sumário · 160 capítulos',()=>{selectBook(b.id);tableOfContents()}));shelf.append(links)}
  if(b.id==='liu-cixin-san-ti-1-2'){
    const links=document.createElement('div');links.className='apex-actions';
    b.chapters.forEach((c,i)=>links.append(studyBtn((i+1)+'. '+c.labelPt,()=>{
@@ -546,7 +564,7 @@ $('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');s
    settingRange(p,title,min,max,1,prefs[k],v=>v+' px',v=>adjust(()=>prefs[k]=v))
  }
  settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);p.append(line)};
-$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
+$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por parágrafo e, quando possível, por frase.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
 
 let vocabView='known';
 function vocabPanel(view=vocabView){
@@ -756,7 +774,7 @@ function panelMode(type){let page=['library','review','dashboard','import','back
  activePage=page?type:'';if(page)songStop();navActive(type)}
 function navActive(type){let v=type==='library'||type==='import'||type==='backup'?'library':type==='review'||type==='vocab'?'review':type==='dashboard'?'dashboard':'reading';
  for(const b of document.querySelectorAll('#apex-nav button'))b.setAttribute('aria-current',String(b.dataset.page===v))}
-function cover(b){let c=b.kind==='song'?'song':b.imported?'imported':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman';return '<div class="library-cover '+c+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1].slice(0,16))+'</span><span class="cover-author">'+safe(b.creator?.split(' · ')[0]||'鲁迅')+'</span></div>'}
+function cover(b){let c=b.kind==='song'?'song':b.id==='bras-cubas'?'bras-cubas':b.imported?'imported':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman';return '<div class="library-cover '+c+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1].slice(0,16))+'</span><span class="cover-author">'+safe(b.creator?.split(' · ')[0]||'鲁迅')+'</span></div>'}
 const bookCounts=new Map();
 function counts(b){if(bookCounts.has(b.id))return bookCounts.get(b.id);let map=new Map(),dist=[0,0,0,0],n=0;
  for(const c of b.chapters)for(const line of c.tokens)for(const t of line){let k=t[2],level=LEX[k]?.l2||0;map.set(k,(map.get(k)||0)+1);dist[level===0?3:level<=2?0:level<=4?1:2]++;n++}
@@ -768,6 +786,7 @@ function libraryPage(){
  if(!rendering&&$('overlay').hidden)reading=scrollRatio();store();openPanel('library','Apex Reader','阅读 · Imersão em mandarim');
  const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';head.append(studyBtn('+ Adicionar',importPanel,true));p.append(head);
  if(!threeBody)p.append(note('O Problema dos Três Corpos não carregou. Recarregue a página para tentar novamente.'));
+ if(!bras)p.append(note('Memórias Póstumas de Brás Cubas não carregou. Recarregue a página para tentar novamente.'));
  const featured=document.createElement('button');featured.className='apex-feature';featured.innerHTML=cover(BOOK)+'<div style="min-width:0;flex:1"><span class="apex-eyebrow">Continuar leitura</span><strong>'+safe(BOOK.title)+'</strong><span class="apex-muted">'+progressOf(BOOK)+'% lido · '+coverage(BOOK)+'% de ocorrências dominadas</span><div class="library-track"><span style="width:'+progressOf(BOOK)+'%"></span></div></div>';featured.onclick=()=>selectBook(bookId);p.append(featured);
  let search=document.createElement('input');search.className='apex-input';search.placeholder='Buscar na biblioteca';search.setAttribute('aria-label','Buscar na biblioteca');search.value=libraryQuery;p.append(search);
  let filters=document.createElement('div');filters.className='apex-filter';p.append(filters);let shelf=document.createElement('div');shelf.className='library-shelf';p.append(shelf);
@@ -779,6 +798,7 @@ function libraryPage(){
  for(const b of group){let pct=progressOf(b),c=counts(b),card=document.createElement('button');card.className='library-item';card.setAttribute('aria-label',b.title+', '+pct+'% lido');card.setAttribute('aria-current',String(b.id===bookId));
  card.innerHTML=cover(b)+'<div class="library-info"><div class="library-title">'+safe(b.title)+'</div><div class="library-meta">'+safe(b.creator||'Lu Xun · '+b.year)+' · '+bookDifficulty(b)+'</div><div class="coverage-line"><strong>'+coverage(b)+'% dominado</strong><span>'+c.map.size+' palavras únicas</span><span>~'+Math.max(1,Math.ceil(c.n/75))+' min</span></div>'+bars(b)+'<div class="library-track"><span style="width:'+pct+'%"></span></div><div class="library-meta library-status">'+(pct===100?'Concluído':pct>0?'Continuar · '+pct+'%':'Começar leitura')+'</div></div>';
  card.onclick=()=>selectBook(b.id);shelf.append(card);
+ if(b.id==='bras-cubas'){const links=document.createElement('div');links.className='apex-actions';links.append(studyBtn('Sumário · 160 capítulos',()=>{selectBook(b.id);tableOfContents()}));shelf.append(links)}
  if(b.id==='liu-cixin-san-ti-1-2'){
    const links=document.createElement('div');links.className='apex-actions';
    b.chapters.forEach((c,i)=>links.append(studyBtn((i+1)+'. '+c.labelPt,()=>{

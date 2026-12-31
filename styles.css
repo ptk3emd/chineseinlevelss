@@ -679,3 +679,11 @@ body:not(.focus) .selection-action,body:not(.focus) #pick-bar:not([hidden]),body
   html[data-theme]{--glass-fill:var(--surface);--glass-sheen:linear-gradient(transparent,transparent);--glass-blur:none}
 }
 @media(prefers-contrast:more){html[data-theme]{--glass-fill:var(--surface);--glass-edge:var(--fg)}}
+/* Memórias Póstumas — capa tipográfica e sumário pesquisável. */
+.library-cover.bras-cubas[class]{background:#344b49;color:#f7f5ef}
+.library-cover.bras-cubas[class]::before{background:#e85e56}
+.library-cover.bras-cubas .cover-title{writing-mode:horizontal-tb;font-size:13px;line-height:1.28;overflow-wrap:anywhere}
+.toc-row[hidden]{display:none!important}
+.toc-list .num{min-width:0;overflow-wrap:anywhere}
+.toc-list .toc-row small{min-width:0;overflow-wrap:anywhere}
+
