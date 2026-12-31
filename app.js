@@ -1,4 +1,4 @@
-/* Apex Reader — lógica de leitura, biblioteca, vocabulário e revisão. */
+/* HSK Books — lógica de leitura, biblioteca, vocabulário e revisão. */
 (async function initializeReader() {
 'use strict';
 
@@ -101,9 +101,57 @@ function importPanel(){openPanel('import','Adicionar conteúdo','EPUB, TXT, CSV 
  p.append(studyBtn('Adicionar à biblioteca',()=>{if(loading)return;try{let lines=linesFromText(zh.value),translations=pt.value.trim()?pt.value.replace(/\r/g,'').split('\n'):[];if(!title.value.trim()||!lines.length||!han.test(zh.value))throw Error('Informe título e texto em mandarim.');if(translations.length&&translations.length!==lines.length)throw Error('A tradução deve ter o mesmo número de linhas do texto ('+lines.length+').');let raw={id:'local-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7),title:title.value.trim(),zhTitle:zhTitle.value.trim(),kind:kind.value,lines:lines.map((z,i)=>[z,translations[i]?.trim()||''])};if(!validateRaw(raw))throw Error('Limite: 3.000 linhas e 400 mil caracteres combinados.');let b=hydrateImport(raw);imports.push(raw);BOOKS.push(b);if(!store()){imports.pop();BOOKS.pop();throw Error('Armazenamento cheio ou bloqueado. Faça backup e tente um texto menor.')}libraryQuery='';libraryFilter='all';selectBook(b.id);showToast('Conteúdo adicionado')}catch(e){status.textContent=e.message}},true));
  let actions=document.createElement('div');actions.className='apex-actions';actions.append(studyBtn('Voltar à biblioteca',libraryPage));p.append(actions)
 }
-function downloadJSON(obj,name){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500)}
-function backupPanel(){openPanel('backup','Backup e restauração','Dados locais e importações');let p=$('panel');p.append(note('Exporte antes de trocar de aparelho ou abrir outra cópia do HTML. Dados locais não são sincronizados automaticamente.'));p.append(studyBtn('Exportar backup JSON',()=>{store();downloadJSON({format:'apex-reader-v2',data:{prefs,positions,bookId,chapter,ratio:reading,vocab,known,mastery,cards,activity,imports}},'Apex_Reader_backup.json')},true));
- let f=document.createElement('input');f.type='file';f.accept='.json,application/json';field(p,'Restaurar backup (substitui os dados locais)',f);let status=note('');p.append(status);f.onchange=async()=>{try{let file=f.files[0];if(!file||file.size>8*1024*1024)throw Error('Backup muito grande.');let o=JSON.parse(await file.text()),data=o.data;if(o.format!=='apex-reader-v2'||!data||typeof data!=='object'||!Array.isArray(data.imports)||!data.imports.every(validateRaw)||!data.prefs||!data.positions||!data.known||!data.cards||!data.activity)throw Error('Formato de backup inválido.');if(!confirm('Restaurar backup? Os dados locais atuais serão substituídos.'))return;localStorage.setItem(KEY,JSON.stringify(data));location.reload()}catch(e){status.textContent=e.message}};p.append(studyBtn('Voltar',dashboard))}
+function downloadJSON(obj,name){let a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+function isRecord(v){return !!v&&typeof v==='object'&&!Array.isArray(v)}
+function parseBackup(o){
+ if(!isRecord(o)||!['hsk-books-v3','apex-reader-v2'].includes(o.format)||!isRecord(o.data))throw Error('Este arquivo não é um backup do HSK Books.');
+ const d=o.data;
+ for(const name of ['prefs','positions','known','cards','activity'])if(!isRecord(d[name]))throw Error('Dados incompletos: '+name+'.');
+ for(const name of ['vocab','mastery'])if(d[name]!==undefined&&!isRecord(d[name]))throw Error('Dados inválidos: '+name+'.');
+ if(!Array.isArray(d.imports)||!d.imports.every(validateRaw))throw Error('Obras importadas inválidas.');
+ if(new Set(d.imports.map(x=>x.id)).size!==d.imports.length)throw Error('Obras duplicadas no backup.');
+ for(const [key,pos] of Object.entries(d.positions)){
+   if(!isRecord(pos)||!Number.isInteger(pos.chapter)||pos.chapter<0||!Number.isFinite(pos.ratio)||pos.ratio<0||pos.ratio>1)throw Error('Posição inválida em '+key+'.');
+ }
+ for(const [key,card] of Object.entries(d.cards))if(!isRecord(card)||card.key!==key||!Number.isFinite(card.due))throw Error('Flashcard inválido.');
+ for(const [key,value] of Object.entries(d.known)){if(value===true)d.known[key]={};else if(!isRecord(value))throw Error('Vocabulário inválido.')}
+ if(typeof d.bookId!=='string'||d.bookId.length>180)throw Error('Última obra inválida.');
+ return {...d,vocab:d.vocab||{},mastery:d.mastery||{},lastBackupAt:Number(d.lastBackupAt)||0};
+}
+function backupPanel(){
+ store();openPanel('backup','Backup e restauração','Seus dados, sob seu controle');
+ const p=$('panel'),back=studyBtn('Voltar à biblioteca',libraryPage);
+ const stats=document.createElement('div');stats.className='backup-summary';
+ stats.innerHTML='<strong>Dados neste dispositivo</strong><div class="backup-grid"><span><b>'+Object.keys(positions).length+'</b> obras com posição</span><span><b>'+Object.keys(known).length+'</b> palavras conhecidas</span><span><b>'+Object.keys(cards).length+'</b> flashcards</span><span><b>'+imports.length+'</b> importações</span></div>';p.append(stats);
+ const exportBox=document.createElement('section');exportBox.className='backup-block';
+ exportBox.append(studySection('Baixar seus dados','<p>Salva a última leitura, progressos, vocabulário, flashcards, preferências, estatísticas e textos importados em um arquivo JSON.</p>'));
+ const last=note(lastBackupAt?'Última exportação: '+new Date(lastBackupAt).toLocaleString('pt-BR'):'Nenhum backup exportado ainda.');
+ const download=studyBtn('Baixar backup JSON',()=>{
+   lastBackupAt=Date.now();const saved=store();
+   downloadJSON({format:'hsk-books-v3',version:3,exportedAt:new Date(lastBackupAt).toISOString(),data:stateSnapshot()},'HSK_Books_backup_'+localDate()+'.json');
+   last.textContent='Exportação iniciada: '+new Date(lastBackupAt).toLocaleString('pt-BR')+(saved?'':' · armazenamento local indisponível');showToast('Backup preparado');
+ },true);
+ exportBox.append(download,last);p.append(exportBox);
+ const importBox=document.createElement('section');importBox.className='backup-block';
+ importBox.append(studySection('Importar um backup','<p>A restauração substitui os dados deste navegador. Baixe uma cópia atual antes de continuar. Backups antigos do Apex Reader também são aceitos.</p>'));
+ const f=document.createElement('input');f.type='file';f.accept='.json,application/json';field(importBox,'Selecionar arquivo JSON',f);
+ const status=document.createElement('p');status.className='backup-status';status.setAttribute('role','status');importBox.append(status);
+ let candidate=null;
+ const restore=studyBtn('Restaurar dados',()=>{
+   if(!candidate||!confirm('Restaurar o backup? Seus dados atuais serão substituídos.'))return;
+   restoring=true;
+   try{localStorage.setItem(KEY,JSON.stringify(candidate));location.reload()}
+   catch(e){restoring=false;status.textContent='Não foi possível restaurar. Verifique o espaço ou as permissões do navegador.';status.classList.add('is-error')}
+ },true);restore.disabled=true;importBox.append(restore);
+ f.onchange=async()=>{candidate=null;restore.disabled=true;status.textContent='';status.classList.remove('is-error');
+   try{const file=f.files[0];if(!file)return;if(file.size>8*1024*1024)throw Error('Backup acima de 8 MB.');
+     const raw=JSON.parse(await file.text());candidate=parseBackup(raw);const n=Object.keys(candidate.positions).length,k=Object.keys(candidate.cards).length,w=Object.keys(candidate.known).length;
+     status.textContent='Backup válido: '+n+' posições de leitura, '+k+' flashcards, '+w+' palavras conhecidas e '+candidate.imports.length+' obras importadas. Pronto para restaurar.';restore.disabled=false;
+   }catch(e){status.textContent=e instanceof SyntaxError?'Arquivo JSON inválido.':e.message;status.classList.add('is-error')}
+ };
+ p.append(importBox,note('Os dados são locais a este navegador. Não há sincronização em nuvem; mantenha uma cópia do JSON em um local seguro.'),back);
+}
+
 
 const BOOKS=DATA.books.map(b=>({...b,chapters:b.chapters||DATA.chapters,titleTokens:b.titleTokens||DATA.titleTokens,authorTokens:b.authorTokens||DATA.authorTokens}));
 const han=/[\u3400-\u9fff〇]/u,KEY='madman-reader.pt.v1';
@@ -131,46 +179,96 @@ function isBras(){return BOOK.id==='bras-cubas'}
 function numbered(){return isThreeBody()||isBras()}
 function chapterCaption(i){return BOOK.kind==='song'?'Letra':isBras()?(i===0?'Abertura':'Capítulo '+i): (isThreeBody()?'Capítulo ':'Seção ')+(i+1)}
 function chapterCount(){return isBras()?'160 capítulos + abertura':CH.length+(isThreeBody()?' capítulos':' seções')}
-let canStore=true, stored={};try{stored=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){canStore=false}
+let canStore=true, restoring=false, stored={};try{stored=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){canStore=false}
 let prefs={theme:'dark',size:31,leading:1.95,script:'simplified',focus:false,language:'zh',showKnown:true,pinyin:'off',...stored.prefs};
 prefs.theme=prefs.theme==='dark'?'dark':'light';prefs.size=Math.min(46,Math.max(20,Number(prefs.size)||31));prefs.leading=Math.min(2.5,Math.max(1.55,Number(prefs.leading)||1.95));prefs.script=prefs.script==='traditional'?'traditional':'simplified';prefs.language=prefs.language==='pt'?'pt':'zh';
 let positions=stored.positions&&typeof stored.positions==='object'&&!Array.isArray(stored.positions)?stored.positions:{madman:{chapter:Number(stored.chapter)||0,ratio:Number(stored.ratio)||0}};
 for(const raw of (Array.isArray(stored.imports)?stored.imports:[])){if(validateRaw(raw)&&!BOOKS.some(b=>b.id===raw.id)){try{BOOKS.push(hydrateImport(raw))}catch(e){console.warn('Importação local não carregada',e)}}}
+let unavailableBook=stored.bookId&&!BOOKS.some(b=>b.id===stored.bookId)?stored.bookId:null;
 let bookId=BOOKS.some(b=>b.id===stored.bookId)?stored.bookId:'madman';
+let lastBackupAt=Number(stored.lastBackupAt)||0;
 let BOOK=BOOKS.find(b=>b.id===bookId),CH=BOOK.chapters;
 const bounded=(v,lo,hi)=>Math.max(lo,Math.min(hi,Number(v)||0));
 let chapter=bounded(positions[bookId]?.chapter,0,CH.length-1)|0;
 let vocab=stored.vocab&&typeof stored.vocab==='object'&&!Array.isArray(stored.vocab)?stored.vocab:{};
 let known=stored.known&&typeof stored.known==='object'&&!Array.isArray(stored.known)?stored.known:{};
 for(const k of Object.keys(known))if(!LEX[k]||!known[k])delete known[k];
-let reading=bounded(positions[bookId]?.ratio,0,1), selected=null, active=null, dialogType='',previousFocus=null,toastTimer,saveTimer,rendering=false;
+let reading=bounded(positions[bookId]?.ratio,0,1), selected=null, active=null, dialogType='',previousFocus=null,toastTimer,saveTimer,rendering=false,renderSerial=0,renderTarget=null;
 let weights,total,start;function metrics(){weights=CH.map(c=>c.paras.reduce((n,p)=>n+p[0].length,0));total=weights.reduce((a,b)=>a+b,0);start=weights.map((_,i)=>weights.slice(0,i).reduce((a,b)=>a+b,0))}metrics();
 const safe=(s)=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-function store(){positions[bookId]={chapter,ratio:reading};try{localStorage.setItem(KEY,JSON.stringify({prefs,bookId,positions,chapter,ratio:reading,vocab,known,mastery,cards,activity,imports}));canStore=true;return true}catch(e){canStore=false;return false}}
+// Store a semantic location as well as a pixel/ratio fallback. The existing
+// storage key is retained to migrate all Apex Reader data without resetting it.
 function scrollRatio(){let s=$('scroll'),max=s.scrollHeight-s.clientHeight;return max>0?Math.max(0,Math.min(1,s.scrollTop/max)):reading}
 function restoreRatio(r){let s=$('scroll');s.scrollTop=Math.max(0,Math.min(1,r))*Math.max(0,s.scrollHeight-s.clientHeight)}
+function readTop(){let sc=$('scroll'),header=document.querySelector('.header');return sc.getBoundingClientRect().top+(prefs.focus?12:Math.max(12,header.getBoundingClientRect().bottom-sc.getBoundingClientRect().top+12))}
+function readingLayout(){
+ const sc=$('scroll');return [sc.clientWidth,sc.clientHeight,sc.scrollHeight,prefs.language,prefs.script,prefs.size,prefs.leading,prefs.pySize,prefs.gutter,prefs.vertical,prefs.paraGap,prefs.tracking,prefs.pinyin,prefs.mode,!!prefs.focus].join('|')
+}
+function capturePosition(){
+ const sc=$('scroll'),ratio=scrollRatio(),pos={chapter,ratio,scrollTop:sc.scrollTop,layout:readingLayout()};
+ if(BOOK.kind==='song')pos.songIndex=songIndex;
+ const y=readTop(),max=Math.max(0,sc.scrollHeight-sc.clientHeight);
+ if(sc.scrollTop<=2||max>0&&max-sc.scrollTop<=2)return pos;
+ const ps=$('book').querySelectorAll('p[data-para]');
+ if(!ps.length||ps[0].getBoundingClientRect().top>y+24)return pos;
+ let p=null;
+ for(const item of ps){if(item.getBoundingClientRect().bottom>=y){p=item;break}}
+ if(!p)return pos;
+ const box=p.getBoundingClientRect();
+ pos.para=Number(p.dataset.para);pos.fraction=bounded((y-box.top)/Math.max(1,box.height),0,1);
+ if(prefs.language==='zh'){
+   const h=Array.from(p.querySelectorAll('.han')).find(e=>e.getBoundingClientRect().bottom>=y);
+   if(h){const r=h.getBoundingClientRect();pos.char=Number(h.dataset.index);pos.lineOffset=bounded(y-r.top,0,Math.max(0,r.height-1))}
+ }
+ return pos;
+}
+function restorePosition(pos){
+ const sc=$('scroll');
+ if(!pos){restoreRatio(reading);return}
+ if(pos.layout===readingLayout()&&Number.isFinite(pos.scrollTop)){sc.scrollTop=pos.scrollTop;return}
+ if(pos.ratio<=0){sc.scrollTop=0;return}
+ if(pos.ratio>=.9999){restoreRatio(1);return}
+ const p=Number.isInteger(pos.para)?$('book').querySelector('p[data-para="'+pos.para+'"]'):null;
+ if(p){
+   const h=prefs.language==='zh'&&Number.isInteger(pos.char)?p.querySelector('.han[data-index="'+pos.char+'"]'):null;
+   const r=(h||p).getBoundingClientRect();
+   const delta=h?bounded(pos.lineOffset,0,Math.max(0,r.height-1)):bounded(pos.fraction,0,1)*r.height;
+   sc.scrollTop+=r.top+delta-readTop();return;
+ }
+ restoreRatio(pos.ratio);
+}
+function stateSnapshot(){
+ return {prefs,bookId:unavailableBook||bookId,positions,chapter,ratio:reading,vocab,known,mastery,cards,activity,imports,lastBackupAt};
+}
+function store(){
+ if(restoring)return false;
+ const pos=rendering&&renderTarget?renderTarget:capturePosition();
+ positions[bookId]={...pos,chapter};reading=bounded(pos.ratio,0,1);
+ try{localStorage.setItem(KEY,JSON.stringify(stateSnapshot()));canStore=true;return true}catch(e){canStore=false;return false}
+}
+function flushReading(){clearTimeout(saveTimer);store()}
 function applyPrefs(){
  const root=document.documentElement;
  for(const [key,name,lo,hi,fallback] of [['pySize','py-size',9,26,13],['gutter','gutter',8,64,24],['vertical','vertical',8,80,32],['paraGap','para-gap',0,60,24],['tracking','tracking',0,10,1]]){
    prefs[key]=bounded(prefs[key]??fallback,lo,hi);
    root.style.setProperty('--'+name,prefs[key]+'px');
  }
- document.querySelector('meta[name="theme-color"]').content=prefs.theme==='dark'?'#1d1d1e':'#ffffff';
+ document.querySelector('meta[name="theme-color"]').content=prefs.theme==='dark'?'#151719':'#ffffff';
  $('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all';pyBtn.setAttribute('aria-pressed',String(allOn));pyBtn.title=allOn?'Ocultar pinyin acima dos hanzi':'Mostrar pinyin acima dos hanzi'}}
 function makeText(t,s,pi){const f=document.createDocumentFragment(), list=Array.from(prefs.script==='traditional'?t:s),orig=Array.from(t), tokens=pi>=0?CH[chapter].tokens[pi]:pi===-1?(CH[chapter].labelTokens||[]):pi===-2?BOOK.titleTokens:pi===-3?BOOK.authorTokens:[];let cursor=0;for(let i=0;i<list.length;i++){let c=list[i];if(han.test(orig[i])){let h=document.createElement('span');h.className='han';h.dataset.char=orig[i];h.dataset.index=i;h.dataset.p=pi;while(cursor<tokens.length&&tokens[cursor][1]<=i)cursor++;const tk=tokens[cursor];const k=tk&&tk[0]<=i&&i<tk[1]?tk[2]:s[i];h.dataset.knownKey=k;const syllable=tk?.[3]?.[i-tk[0]]||D[orig[i]]?.[0]||'';h.dataset.syllable=syllable;if(prefs.showKnown!==false&&known[k])h.classList.add('known-word');h.textContent=c;h.setAttribute('role','button');h.tabIndex=0;h.setAttribute('aria-label','Consultar '+c);f.append(h)}else f.append(document.createTextNode(c))}return f}
-function render(nextRatio=0){clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.classList.toggle('custom-stanzas',!!CH[chapter].stanzaStarts);b.replaceChildren();songStop();songIndex=Math.min(songIndex,CH[chapter].paras.length-1);if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(numbered()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(isBras()||BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
+function render(nextRatio=0,resume=null){const serial=++renderSerial;renderTarget=resume?{...resume,chapter}:{chapter,ratio:bounded(nextRatio,0,1)};clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.classList.toggle('custom-stanzas',!!CH[chapter].stanzaStarts);b.replaceChildren();songStop();songIndex=bounded(resume?.songIndex??songIndex,0,CH[chapter].paras.length-1)|0;if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(numbered()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(isBras()||BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
 let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=chapterCaption(chapter);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
  const heading=document.createElement('h3');heading.className='pt-title';heading.textContent=prefs.language==='pt'?'Notas do capítulo':'注释 · Notas do capítulo';sect.append(heading)
 }
 if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';if(CH[chapter].stanzaStarts?.includes(i)&&i>0)p.classList.add('stanza-start');p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
 let end=document.createElement('div');end.className='chapter-end';let btn=document.createElement('button');btn.className='secondary';btn.textContent=chapter<CH.length-1?(numbered()?'Próximo capítulo →':'Próxima seção →'):'Concluir leitura';btn.onclick=()=>{if(chapter<CH.length-1){go(chapter+1,0)}else{reading=1;restoreRatio(1);updateProgress(true);store();showToast('Leitura concluída!');btn.textContent='✓ Leitura concluída';btn.disabled=true}};end.append(btn);if(chapter===CH.length-1){let lib=document.createElement('button');lib.className='secondary';lib.textContent='Biblioteca';lib.onclick=libraryPanel;end.append(lib)}b.append(end);
-$('prev').disabled=chapter===0;$('next').disabled=chapter===CH.length-1;reading=Math.max(0,Math.min(1,nextRatio));requestAnimationFrame(()=>{restoreRatio(reading);requestAnimationFrame(()=>{rendering=false;updateProgress(true);store()})})}
+$('prev').disabled=chapter===0;$('next').disabled=chapter===CH.length-1;reading=bounded(renderTarget.ratio,0,1);requestAnimationFrame(()=>{if(serial!==renderSerial)return;restorePosition(renderTarget);requestAnimationFrame(()=>{if(serial!==renderSerial)return;rendering=false;renderTarget=null;updateProgress();store()})})}
 function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.min(total,start[chapter]+weights[chapter]*reading),pct=Math.round(n/total*100);$('section-label').textContent=chapterCaption(chapter)+(BOOK.kind==='song'||isBras()&&chapter===0?'':' de '+(isBras()?160:CH.length));$('pct').textContent=pct+'%';$('seek').value=Math.round(n/total*1000);$('seek').setAttribute('aria-valuetext',pct+'% do livro')}
-function go(i,r=0){chapter=Math.max(0,Math.min(CH.length-1,i));render(r)}
+function go(i,r=0){chapter=Math.max(0,Math.min(CH.length-1,i));render(r);store()}
 $('scroll').addEventListener('scroll',()=>{if(rendering)return;updateProgress();clearTimeout(saveTimer);saveTimer=setTimeout(store,180)},{passive:true});
 $('seek').addEventListener('input',e=>{let pos=Number(e.target.value)/1000*total,i=CH.length-1;for(let j=0;j<CH.length;j++){if(pos<start[j]+weights[j]){i=j;break}}let r=(pos-start[i])/weights[i];if(i===chapter){restoreRatio(r);reading=r;updateProgress(true);store()}else go(i,r)});
 $('prev').onclick=()=>go(chapter-1);$('next').onclick=()=>go(chapter+1);$('focus').onclick=()=>setFocus(true);$('focus-exit').onclick=()=>setFocus(false);if($('pinyin-toggle'))$('pinyin-toggle').onclick=()=>{const next=prefs.pinyin==='all'?'off':'all';adjust(()=>{prefs.pinyin=next;refreshRubies()});showToast(next==='all'?'Pinyin acima dos hanzi ativado':'Pinyin ocultado')};
-function setFocus(v){let r=scrollRatio();prefs.focus=v;applyPrefs();requestAnimationFrame(()=>{restoreRatio(r);updateProgress();store()})}
+function setFocus(v){adjust(()=>{prefs.focus=v})}
 function showToast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2500)}
 function openPanel(type,title,subtitle=''){clearTextSelection();if($('overlay').hidden)previousFocus=document.activeElement;$('toast').hidden=true;dialogType=type;$('overlay').dataset.view=type;$('overlay').classList.toggle('review-glass-mode',type==='review');panelMode(type);$('panel-title').textContent=title;$('panel-subtitle').textContent=subtitle;$('panel-subtitle').hidden=!subtitle;$('overlay').hidden=false;$('panel').replaceChildren();$('panel-actions').replaceChildren();$('panel-actions').hidden=true;$('panel').scrollTop=0;$('sheet').scrollTop=0;requestAnimationFrame(()=>{if(activePage){$('panel-title').tabIndex=-1;$('panel-title').focus({preventScroll:true})}else $('close').focus({preventScroll:true})})}
 function closePanel(){let old=previousFocus;$('overlay').hidden=true;dialogType='';$('overlay').classList.remove('apex-page','review-glass-mode');document.body.classList.remove('page-open','dialog-open');activePage='';navActive('reading');if(active)active.classList.remove('is-active');active=null;selected=null;previousFocus=null;if(old&&old.isConnected)old.focus({preventScroll:true})}
@@ -536,10 +634,10 @@ function progressOf(b){let pos=b.id===bookId?{chapter,ratio:reading}:positions[b
 return Math.round(100*(sizes.slice(0,i).reduce((x,y)=>x+y,0)+sizes[i]*bounded(pos.ratio,0,1))/Math.max(1,sizes.reduce((x,y)=>x+y,0)))}
 function selectBook(id){
  const b=BOOKS.find(x=>x.id===id);if(!b)return;
- if(!rendering)reading=scrollRatio();store();
- closePanel();
+ store();
+ unavailableBook=null;closePanel();
  if(id!==bookId){songIndex=0;bookId=id;BOOK=b;CH=b.chapters;metrics();chapter=bounded(positions[id]?.chapter,0,CH.length-1)|0;reading=bounded(positions[id]?.ratio,0,1)}
- applyPrefs();render(reading);
+ applyPrefs();render(reading,positions[id]);store();
 }
 function tableOfContents(){
  openPanel('toc','Sumário',BOOK.title+' · '+(BOOK.kind==='song'?'Letra':chapterCount()));
@@ -578,14 +676,19 @@ function legacyLibraryPanel(){
 $('toc').onclick=libraryPanel;
 function settingChoices(container,title,values,current,callback){let area=document.createElement('div');area.className='field';let label=document.createElement('div');label.className='field-title';label.textContent=title;let row=document.createElement('div');row.className='choices';values.forEach(([k,v])=>{let b=document.createElement('button');b.textContent=v;b.setAttribute('aria-pressed',String(k===current));b.onclick=()=>{callback(k);for(let el of row.children)el.setAttribute('aria-pressed',String(el===b))};row.append(b)});area.append(label,row);container.append(area)}
 function settingRange(container,title,min,max,step,value,fmt,callback){let area=document.createElement('div');area.className='field';let label=document.createElement('label');let inp=document.createElement('input');inp.type='range';inp.id='range-'+title.replaceAll(' ','-');inp.min=min;inp.max=max;inp.step=step;inp.value=value;label.htmlFor=inp.id;let span=document.createElement('span');span.textContent=fmt(value);label.append(title,span);inp.oninput=()=>{span.textContent=fmt(Number(inp.value));callback(Number(inp.value))};area.append(label,inp);container.append(area)}
-function adjust(fn,redraw=false){let r=scrollRatio();fn();applyPrefs();if(redraw)render(r);else requestAnimationFrame(()=>{restoreRatio(r);updateProgress();store()})}
+function adjust(fn,redraw=false){
+ const pos=rendering&&renderTarget?{...renderTarget}:capturePosition();fn();applyPrefs();
+ if(redraw){render(pos.ratio,pos);store();return}
+ const serial=++renderSerial;rendering=true;renderTarget=pos;
+ requestAnimationFrame(()=>{if(serial!==renderSerial)return;restorePosition(pos);rendering=false;renderTarget=null;updateProgress();store()});
+}
 $('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');settingChoices(p,'Pinyin acima dos hanzi',[['off','Oculto'],['unknown','Desconhecidas'],['all','Sempre']],prefs.pinyin||'off',v=>{adjust(()=>{prefs.pinyin=v},true);$('settings').click()});settingChoices(p,'Modo de leitura',[['immersive','Imersão'],['assisted','Assistido'],['study','Estudo']],prefs.mode,v=>{adjust(()=>{prefs.mode=v;prefs.pinyin=v==='study'?'all':v==='assisted'?'unknown':'off'},true);$('settings').click()});p.append(note('Ative o pinyin acima de cada hanzi a qualquer momento pelo botão Pīn no topo ou escolha o modo completo abaixo.'));let toc=studyBtn('Sumário',tableOfContents);p.append(toc);settingChoices(p,'Tema',[['dark','Escuro'],['light','Branco']],prefs.theme,v=>adjust(()=>prefs.theme=v));settingChoices(p,'Escrita',[['simplified','简体 Simplificado'],['traditional','繁體 Tradicional']],prefs.script,v=>adjust(()=>prefs.script=v,true));const preview=document.createElement('div');preview.className='type-preview';
  preview.innerHTML='<ruby lang="zh">学<rt>xué</rt>习<rt>xí</rt>中<rt>zhōng</rt>文<rt>wén</rt></ruby>';
  p.append(preview);
  for(const [k,title,min,max] of [['size','Hanzi',20,46],['pySize','Pinyin',9,26],['gutter','Margens laterais',8,64],['vertical','Margens superior e inferior',8,80],['tracking','Entre caracteres',0,10],['paraGap','Entre parágrafos',0,60]]){
    settingRange(p,title,min,max,1,prefs[k],v=>v+' px',v=>adjust(()=>prefs[k]=v))
  }
- settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);p.append(line)};
+ settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);line.append(studyBtn('Backup e restauração',backupPanel));p.append(line)};
 $('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por pequenas orações. Seleções internas podem usar correspondências lexicais aproximadas, com o original em uma área separada.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':BOOK.id==='djavan-eu-te-devoro'?'<p>Djavan · <em>Eu Te Devoro</em>. Letra em português fornecida pelo leitor; tradução didática em mandarim, alinhada por versos e orações. A leitura em voz alta usa apenas a voz falada do dispositivo, sem melodia.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
 
 let vocabView='known';
@@ -613,7 +716,7 @@ function vocabPanel(view=vocabView){
 $('vocab').onclick=()=>vocabPanel();
 function exportKnownCSV(){let esc=s=>'"'+String(s).replaceAll('"','""')+'"',lines=['Hanzi;Pinyin;Português;Tradicional;HSK 2.0;HSK 3.0'];for(const[k,v]of Object.entries(known)){let e=LEX[k];if(e)lines.push([k,v.py||e.py.join(' '),v.meaning||e.pt[0],v.trad||e.t,e.l2||'',e.l3?hskLevel(e.l3):''].map(esc).join(';'))}let blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Biblioteca_Mandarim_Conhecidas.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function exportCSV(){let esc=s=>'"'+String(s).replaceAll('"','""')+'"';let lines=['Hanzi;Pinyin;Português;Tradicional'];for(let[c,d]of Object.entries(vocab)){if(!D[c])continue;lines.push([d.simplified||D[c][3],d.py||D[c][0],D[c][1],c].map(esc).join(';'))}let blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob);let a=document.createElement('a');a.href=url;a.download='Biblioteca_Mandarim_Vocabulario.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-addEventListener('pagehide',()=>{if(!rendering)reading=scrollRatio();store()});
+addEventListener('pagehide',flushReading);addEventListener('beforeunload',flushReading);
 
 /* Offline translations: offsets refer to UTF-16 positions in the untouched source. */
 function joinTranslation(segments){return segments.map(x=>x[2]).join(' ').replace(/\s+([,;:.?!])/g,'$1').replace(/\s+([”])/g,'$1').replace(/([“])\s+/g,'$1').trim()}
@@ -794,21 +897,13 @@ $('translate-selection').addEventListener('pointercancel',()=>{selectionActionPr
 $('selection-dismiss').addEventListener('pointerdown',e=>e.preventDefault());
 $('selection-dismiss').onclick=clearTextSelection;
 function toggleLanguage(force){
- const next=force|| (prefs.language==='pt'?'zh':'pt');
+ const next=force||(prefs.language==='pt'?'zh':'pt');
  if(prefs.language===next)return;
- const ratio=scrollRatio(),scroller=$('scroll');let anchor=-1;
- // Preserve the paragraph near the top, rather than jumping to the same pixel.
- const p=Array.from($('book').querySelectorAll('.chapter p[data-para]')).find(el=>el.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top+12);
- if(p)anchor=Number(p.dataset.para);
- clearTextSelection();prefs.language=next;applyPrefs();render(ratio);
- if(anchor>=0)requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
-  const el=$('book').querySelector('.chapter p[data-para="'+anchor+'"]');
-  if(el){scroller.scrollTop+=el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-12;updateProgress();store()}
- })));
+ adjust(()=>{prefs.language=next},true);
 }
 $('language').onclick=()=>toggleLanguage();
 
-/* Apex Reader extension. All data stays on this device. */
+/* HSK Books extension. All data stays on this device. */
 const APEX_DAY=86400000, MASTER=['Nova','Reconhecida','Aprendendo','Familiar','Dominada'];
 let mastery=Object.assign(Object.create(null),stored.mastery||{}),cards=Object.assign(Object.create(null),stored.cards||{}),activity=stored.activity&&typeof stored.activity==='object'?stored.activity:{},imports=Array.isArray(stored.imports)?stored.imports:[];
 for(const k of Object.keys(known)) if(!(k in mastery))mastery[k]=4;
@@ -858,12 +953,14 @@ function coverage(b){let c=counts(b),n=0;for(const [k,count] of c.map)if(stage(k
 function bookDifficulty(b){let c=counts(b),n=c.dist[1]+c.dist[2]+c.dist[3];return n/c.n>.45?'Mais exigente':n/c.n>.22?'Intermediária':'Mais acessível'}
 function bars(b){let {dist,n}=counts(b);return '<div class="hsk-dist" title="Ocorrências por HSK 2.0: básico, intermediário, avançado e fora da lista">'+dist.map((v,i)=>'<span style="flex:'+v+';background:'+['var(--tone2)','var(--tone3)','var(--tone4)','var(--muted)'][i]+'"></span>').join('')+'</div>'}
 function libraryPage(){
- if(!rendering&&$('overlay').hidden)reading=scrollRatio();store();openPanel('library','Apex Reader','阅读 · Imersão em mandarim');
- const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';head.append(studyBtn('+ Adicionar',importPanel,true));p.append(head);
+ if(!rendering&&$('overlay').hidden)reading=scrollRatio();store();openPanel('library','HSK Books','阅读 · Imersão em mandarim');
+ const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';const actions=document.createElement('div');actions.className='library-actions';actions.append(studyBtn('Backup',backupPanel),studyBtn('+ Adicionar',importPanel,true));head.append(actions);p.append(head);
  if(!threeBody)p.append(note('O Problema dos Três Corpos não carregou. Recarregue a página para tentar novamente.'));
  if(!bras)p.append(note('Memórias Póstumas de Brás Cubas não carregou. Recarregue a página para tentar novamente.'));
  if(!djavan)p.append(note('Eu Te Devoro não carregou. Recarregue a página para tentar novamente.'));
- const featured=document.createElement('button');featured.className='apex-feature';featured.innerHTML=cover(BOOK)+'<div style="min-width:0;flex:1"><span class="apex-eyebrow">Continuar leitura</span><strong>'+safe(BOOK.title)+'</strong><span class="apex-muted">'+progressOf(BOOK)+'% lido · '+coverage(BOOK)+'% de ocorrências dominadas</span><div class="library-track"><span style="width:'+progressOf(BOOK)+'%"></span></div></div>';featured.onclick=()=>selectBook(bookId);p.append(featured);
+ if(unavailableBook)p.append(note('A última obra não pôde ser carregada. Sua posição permanece salva para a próxima tentativa.'));
+ if(!canStore)p.append(note('O navegador não permite salvar os dados localmente. Use Backup para exportar seu progresso.'));
+ const featured=document.createElement('button');featured.className='apex-feature';featured.innerHTML=cover(BOOK)+'<div style="min-width:0;flex:1"><span class="apex-eyebrow">Continuar leitura</span><strong>'+safe(BOOK.title)+'</strong><span class="apex-muted resume-location">'+safe(chapterCaption(chapter))+' · '+progressOf(BOOK)+'% lido</span><div class="library-track"><span style="width:'+progressOf(BOOK)+'%"></span></div></div>';featured.onclick=()=>selectBook(bookId);p.append(featured);
  let search=document.createElement('input');search.className='apex-input';search.placeholder='Buscar na biblioteca';search.setAttribute('aria-label','Buscar na biblioteca');search.value=libraryQuery;p.append(search);
  let filters=document.createElement('div');filters.className='apex-filter';p.append(filters);let shelf=document.createElement('div');shelf.className='library-shelf';p.append(shelf);
  function draw(){filters.replaceChildren();for(const [id,label] of [['all','Todos'],['story','Textos'],['song','Músicas'],['imported','Importados']]){let b=studyBtn(label,()=>{libraryFilter=id;draw()});b.setAttribute('aria-pressed',String(libraryFilter===id));filters.append(b)}
@@ -1280,13 +1377,13 @@ for(const b of document.querySelectorAll('#apex-nav button'))b.onclick=()=>{song
 $('toc').onclick=libraryPage;$('vocab').onclick=masteryPanel;
 let lastActivity=Date.now(),lastTick=Date.now();for(const ev of ['pointerdown','scroll','keydown','touchstart'])document.addEventListener(ev,()=>lastActivity=Date.now(),{passive:true,capture:true});
 setInterval(()=>{let now=Date.now(),delta=Math.min(15,Math.max(0,(now-lastTick)/1000));lastTick=now;if(!document.hidden&&$('overlay').hidden&&now-lastActivity<90000){dayStats().seconds+=delta;store()}},10000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)store();lastTick=Date.now()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushReading();lastTick=Date.now()});
 navActive('reading');
 if('speechSynthesis' in window)try{speechSynthesis.getVoices()}catch(e){}
-applyPrefs();render(reading);
-if(!stored.bookId)requestAnimationFrame(()=>libraryPage());
+applyPrefs();render(reading,positions[bookId]);
+if(!stored.bookId||unavailableBook)requestAnimationFrame(()=>libraryPage());
 })().catch(error => {
-  console.error('Apex Reader: falha ao iniciar', error);
+  console.error('HSK Books: falha ao iniciar', error);
   const book=document.getElementById('book');
   book.replaceChildren();
   const message=document.createElement('p');
