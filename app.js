@@ -3,7 +3,7 @@
 'use strict';
 
 async function loadJSON(path) {
-  const response=await fetch(path);
+  const response=await fetch(path+(path.includes('?')?'&':'?')+'v=20261231-audit');
   if (!response.ok) throw new Error(path + ': HTTP ' + response.status);
   return response.json();
 }
@@ -31,10 +31,11 @@ async function loadBras(){
   });
   return data;
 }
-const [bookData, dictionaryData, hskRows, threeBody, bras, djavan] = await Promise.all([
+const [bookData, dictionaryData, hskRows, hskMeta, threeBody, bras, djavan] = await Promise.all([
   loadJSON('./data/books.json'),
   loadJSON('./data/dictionary.json'),
   loadJSON('./data/hsk.json'),
+  loadJSON('./data/hsk-meta.json'),
   loadJSON('./data/three-body.json').catch(error=>{
     console.warn('Não foi possível carregar O Problema dos Três Corpos',error);
     return null;
@@ -45,25 +46,59 @@ const [bookData, dictionaryData, hskRows, threeBody, bras, djavan] = await Promi
 const DATA={...bookData,...dictionaryData};
 const D=DATA.dict, LEX=DATA.lex, FRAG=DATA.fragments, $=id=>document.getElementById(id);
 /* Local HSK dictionary, imported texts and file parsing. */
-const HSK=(()=>{let rows=hskRows,words=new Map(),chars=new Map(),aliases=new Map();for(const r of rows){let m=r[7]?chars:words;if(!m.has(r[0])||!m.get(r[0])[2].length&&r[2].length)m.set(r[0],r);if(r[1]!==r[0]&&r[1].length===r[0].length&&!aliases.has(r[1]))aliases.set(r[1],r[0])}return {words,chars,aliases}})();
-// Resolve word and character independently. Never infer a word level from its characters.
-function hskRow(key,table=HSK.words){
- return table.get(key)||table.get(HSK.aliases.get(key));
+const HSK=(()=>{
+ const words=new Map(),chars=new Map(),wordAliases=new Map(),charAliases=new Map();
+ for(const r of hskRows)(r[7]?chars:words).set(r[0],r);
+ // A traditional variant may have multiple simplified forms. Never resolve an
+ // ambiguous variant to an arbitrary word, and never override an exact match.
+ for(const [table,aliases] of [[words,wordAliases],[chars,charAliases]]){
+  for(const r of table.values()){const t=r[1];if(t===r[0]||t.length!==r[0].length)continue;
+   if(!aliases.has(t))aliases.set(t,r[0]);else if(aliases.get(t)!==r[0])aliases.set(t,null);
+  }
+  if(table.has('只')&&!table.has('隻'))aliases.set('隻','只');
+ }
+ return {words,chars,wordAliases,charAliases}
+})();
+function hskKey(key,table=HSK.words){
+ if(table.has(key))return key;return (table===HSK.words?HSK.wordAliases:HSK.charAliases).get(key)||key
 }
+function hskRow(key,table=HSK.words){return table.get(hskKey(key,table))}
+const pinyinKey=ps=>String(Array.isArray(ps)?ps.join(''):ps||'').normalize('NFC').toLowerCase().replace(/[\s’'\-()]/g,'');
 function checkLevel(key,e){
  const row=hskRow(key),ch=hskRow(key,HSK.chars);
  e.l2=row?.[3]||0;e.l3=row?.[4]||0;
- if(row)e.charFallback=false;
- if(ch)e.char=[ch[3],ch[4]];
+ const info=row&&hskMeta.multi[row[0]];
+ e.levels=info?.levels||[[e.l2].filter(Boolean),[e.l3].filter(Boolean)];
+ if(row&&e.l2+e.l3>0)e.charFallback=false;
+ if(ch)e.char=[ch[3],ch[4]];else delete e.char;
  return e
 }
+function ensureCatalogEntry(key){
+ const row=hskRow(key);if(!row)return LEX[key];
+ key=row[0];let e=LEX[key];
+ if(!e){e=LEX[key]={s:key,t:row[1],py:row[2],pos:row[5],pt:row[6],charFallback:false}}
+ else{if(!e.pt?.length)e.pt=row[6];if(!e.py?.length)e.py=row[2]}
+ return checkLevel(key,e)
+}
+function contextLevel(key,entry,py){
+ const row=hskRow(key),meta=row&&hskMeta.multi[row[0]];
+ if(!meta||!py?.length)return entry;
+ const readings=meta.readings,k=pinyinKey(py),levels=[],bySpelling=[];
+ for(const v of [2,3]){
+  const rs=readings.filter(x=>x[0]===v),exact=rs.filter(x=>pinyinKey(x[2])===k);
+  if(exact.length){levels.push([...new Set(exact.map(x=>x[1]))].sort((a,b)=>a-b));bySpelling.push(false)}
+  else{levels.push(meta.levels[v-2]);bySpelling.push(rs.length>0&&meta.levels[v-2].length>0)}
+ }
+ return {...entry,levels,l2:levels[0][0]||0,l3:levels[1][0]||0,bySpelling};
+}
+function matchesLevel(e,field,n){if(!e)return false;return (e.levels?.[field==='l2'?0:1]||[e[field]]).includes(Number(n))}
 for(const [key,e] of Object.entries(LEX))checkLevel(key,e);
 function segmentImport(text){
- let simp='',trad='',tokens=[],i=0;const H=/[\u3400-\u9fff]/;
+ let simp='',trad='',tokens=[],i=0;const H=/[\u3400-\u9fff〇]/;
  while(i<text.length){let ch=text[i];if(!H.test(ch)){simp+=ch;trad+=ch;i++;continue}
  let key='',r=null,original='';
- for(let len=Math.min(12,text.length-i);len>=1;len--){let q=text.slice(i,i+len),k=HSK.aliases.get(q)||q;if(!Array.from(q).every(c=>H.test(c)))continue;if(LEX[k]||HSK.words.has(k)){key=k;r=HSK.words.get(k);original=q;break}}
- if(!key){key=HSK.aliases.get(ch)||ch;original=ch;r=HSK.chars.get(key)}
+ for(let len=Math.min(12,text.length-i);len>=1;len--){let q=text.slice(i,i+len),k=LEX[q]?q:hskKey(q);if(!Array.from(q).every(c=>H.test(c)))continue;if(LEX[k]||HSK.words.has(k)){key=k;r=HSK.words.get(k);original=q;break}}
+ if(!key){key=hskKey(ch,HSK.chars);original=ch;r=HSK.chars.get(key)}
  let entry=LEX[key];if(!entry){entry={s:key,t:r?.[1]||original,py:r?.[2]||[],l2:r&&!r[7]?r[3]:0,l3:r&&!r[7]?r[4]:0,pos:r?.[5]||'',pt:r?.[6]?.length?r[6]:['Tradução indisponível'],charFallback:!r||r[7]};if(r?.[7])entry.char=[r[3],r[4]];LEX[key]=entry}
  checkLevel(key,entry);let t=entry.t&&entry.t.length===key.length?entry.t:original;let s=key.length===original.length?key:original;
  let py=entry.py?.length===s.length?entry.py:Array.from(s,c=>HSK.chars.get(c)?.[2]?.[0]||'');
@@ -74,7 +109,7 @@ function segmentImport(text){
 }
 function hydrateImport(raw){
  let title=String(raw.title||'Texto importado').slice(0,150),zhTitle=String(raw.zhTitle||title).slice(0,150),t=segmentImport(zhTitle),ps=raw.lines,chapters=[];
- for(let offset=0;offset<ps.length;offset+=raw.kind==='song'?ps.length:35){let chunk=ps.slice(offset,offset+(raw.kind==='song'?ps.length:35));let c={label:String(chapters.length+1),paras:[],translation:[],tokens:[]};for(let l of chunk){let z=segmentImport(l[0]);c.paras.push(z.pair);c.tokens.push(z.tokens);c.translation.push(l[1]?[[0,z.pair[1].length,l[1]]]:[])}chapters.push(c)}
+ for(let offset=0;offset<ps.length;offset+=raw.kind==='song'?ps.length:35){let chunk=ps.slice(offset,offset+(raw.kind==='song'?ps.length:35));let c={label:String(chapters.length+1),paras:[],translation:[],tokens:[]};for(let l of chunk){let z=segmentImport(l[0]);c.paras.push(z.pair);c.tokens.push(z.tokens);c.translation.push(Array.isArray(l[2])&&l[2].length&&l[2].every((x,j)=>Array.isArray(x)&&x.length===3&&Number.isInteger(x[0])&&Number.isInteger(x[1])&&x[1]>x[0]&&x[0]===(j?l[2][j-1][1]:0)&&typeof x[2]==='string')&&l[2].at(-1)[1]===z.pair[1].length?l[2]:l[1]?[[0,z.pair[1].length,l[1]]]:[])}chapters.push(c)}
  return {id:raw.id,kind:raw.kind||'story',imported:true,title,zhTitle:t.pair,creator:raw.creator||'Conteúdo importado',author:['',''],authorTokens:[],titleTokens:t.tokens,year:'',summary:'Conteúdo importado localmente',sourceLabel:'Importação local',chapters}
 }
 function validateRaw(raw){return raw&&typeof raw.id==='string'&&/^local-[a-z0-9-]+$/.test(raw.id)&&typeof raw.title==='string'&&Array.isArray(raw.lines)&&raw.lines.length>0&&raw.lines.length<=3000&&raw.lines.every(l=>Array.isArray(l)&&typeof l[0]==='string'&&l[0].length<=10000&&typeof l[1]==='string'&&l[1].length<=20000)&&raw.lines.reduce((a,l)=>a+l[0].length+l[1].length,0)<=400000}
@@ -192,6 +227,7 @@ const bounded=(v,lo,hi)=>Math.max(lo,Math.min(hi,Number(v)||0));
 let chapter=bounded(positions[bookId]?.chapter,0,CH.length-1)|0;
 let vocab=stored.vocab&&typeof stored.vocab==='object'&&!Array.isArray(stored.vocab)?stored.vocab:{};
 let known=stored.known&&typeof stored.known==='object'&&!Array.isArray(stored.known)?stored.known:{};
+for(const k of new Set([...Object.keys(known),...Object.keys(stored.cards||{}),...Object.keys(stored.mastery||{})]))if(!LEX[k])ensureCatalogEntry(k);
 for(const k of Object.keys(known))if(!LEX[k]||!known[k])delete known[k];
 let reading=bounded(positions[bookId]?.ratio,0,1), selected=null, active=null, dialogType='',previousFocus=null,toastTimer,saveTimer,rendering=false,renderSerial=0,renderTarget=null;
 let weights,total,start;function metrics(){weights=CH.map(c=>c.paras.reduce((n,p)=>n+p[0].length,0));total=weights.reduce((a,b)=>a+b,0);start=weights.map((_,i)=>weights.slice(0,i).reduce((a,b)=>a+b,0))}metrics();
@@ -560,15 +596,18 @@ function toneHTML(s){if(!s)return '<span class="apex-muted">?</span>';return '<s
 function pyHTML(ps){return ps.filter(Boolean).map(toneHTML).join(' ')}
 function altReadingHTML(s){return String(s).split(';').map(x=>{let m=x.trim().match(/^([^:]+):(.*)$/);return m?pyHTML(m[1].split(/\s+/))+': '+safe(m[2].trim()):safe(x.trim())}).join('; ')}
 function hskLevel(v){return v===7?'7–9':String(v)}
-function levelHTML(entry,kind='word'){
- const l=kind==='char'?entry?.char:entry?[entry.l2,entry.l3]:null;
- const vs=l||[0,0];
- return '<div class="hsk-levels"><span class="hsk-chip'+(!vs[0]?' missing':'')+'">HSK 2.0 · '+(vs[0]?hskLevel(vs[0]):'não consta')+'</span><span class="hsk-chip'+(!vs[1]?' missing':'')+'">HSK 3.0 · '+(vs[1]?hskLevel(vs[1]):'não consta')+'</span></div>'
+function levelsFor(entry,kind='word'){
+ if(kind==='char')return (entry?.char||[0,0]).map(n=>n?[n]:[]);
+ return entry?.levels||[entry?.l2?[entry.l2]:[],entry?.l3?[entry.l3]:[]]
 }
-function hskText(entry){if(!entry)return 'Não consta nas listas HSK';return 'HSK 2.0: '+(entry.l2?hskLevel(entry.l2):'—')+' · HSK 3.0: '+(entry.l3?hskLevel(entry.l3):'—')}
-function wordTokenList(pair){let ix=CH[chapter].paras.findIndex(p=>p===pair||p[0]===pair[0]);if(ix>=0)return CH[chapter].tokens[ix];if(pair[0]===BOOK.zhTitle[0])return BOOK.titleTokens;if(pair[0]===BOOK.author[0])return BOOK.authorTokens;if(pair[0]===(CH[chapter].labelTrad||CH[chapter].label))return CH[chapter].labelTokens||[];return []}
+function levelHTML(entry,kind='word'){
+ const ls=levelsFor(entry,kind);
+ return '<div class="hsk-levels">'+ls.map((v,i)=>'<span class="hsk-chip'+(!v.length?' missing':'')+'" '+(kind==='char'?'title="Primeira ocorrência do hanzi no vocabulário, não nível de palavra."':entry?.bySpelling?.[i]?'title="Nível pela grafia; não confirmado para esta pronúncia."':'')+'>HSK '+(i+2)+'.0 · '+(v.length?v.map(hskLevel).join(' / ')+(entry?.bySpelling?.[i]?' (grafia)':''):'não consta')+'</span>').join('')+'</div>'
+}
+function hskText(entry){const ls=levelsFor(entry);return ls.map((v,i)=>'HSK '+(i+2)+'.0: '+(v.length?v.map(hskLevel).join(' / '):'—')).join(' · ')}
+function wordTokenList(pair){let ix=CH[chapter].paras.indexOf(pair);if(ix<0)ix=CH[chapter].paras.findIndex(p=>p[0]===pair[0]);if(ix>=0)return CH[chapter].tokens[ix];if(pair[0]===BOOK.zhTitle[0])return BOOK.titleTokens;if(pair[0]===BOOK.author[0])return BOOK.authorTokens;if(pair[0]===(CH[chapter].labelTrad||CH[chapter].label))return CH[chapter].labelTokens||[];return []}
 function tokenAt(pair,i){let tk=wordTokenList(pair).find(t=>t[0]<=i&&i<t[1]);if(tk)return tk;let ch=pair[0][i],key=pair[1][i];return [i,i+1,key,[D[ch]?.[0]||'']]}
-function tokenInfo(pair,tk){let [a,b,k,py]=tk, entry=LEX[k]||{s:k,t:pair[0].slice(a,b),py,l2:0,l3:0,pt:[D[pair[0][a]]?.[1]||'Não catalogado']};
+function tokenInfo(pair,tk){let [a,b,k,py]=tk, base=LEX[k]||ensureCatalogEntry(k)||checkLevel(k,{s:k,t:pair[0].slice(a,b),py,pt:[D[pair[0][a]]?.[1]||'Não catalogado']}),entry=contextLevel(k,base,py);
  return {a,b,key:k,py,entry,trad:pair[0].slice(a,b),simp:pair[1].slice(a,b),shown:(prefs.script==='traditional'?pair[0]:pair[1]).slice(a,b)}}
 function refreshHighlights(){for(const el of $('book').querySelectorAll('.han[data-known-key]'))el.classList.toggle('known-word',prefs.showKnown!==false&&!!known[el.dataset.knownKey])}
 function setKnown(word,isKnown){setMaster(word,isKnown?4:0)}
@@ -578,7 +617,11 @@ function knownButton(w){const b=document.createElement('button');b.className='st
 }
 function distinctSenses(values){const seen=new Set();return values.filter(x=>{if(!x)return false;const v=x.trim().toLocaleLowerCase('pt-BR');if(seen.has(v))return false;seen.add(v);return true})}
 function sensesHTML(values){return '<ul class="study-senses">'+distinctSenses(values).slice(0,5).map(v=>'<li>'+safe(v)+'</li>').join('')+'</ul>'}
-function wordSenses(w){let e=w.entry, fragment=FRAG[w.key],f=fragment?[fragment[0],fragment[1]]:[];return distinctSenses([e.contextPt,...f,...(e.pt||[])])}
+function wordSenses(w){
+ const e=w.entry,fragment=FRAG[w.key],f=fragment?[fragment[0],fragment[1]]:[],key=pinyinKey(w.py);
+ const explicit=(e.pt||[]).filter(v=>{const m=v.match(/^\(([^)]+)\)/);return m&&pinyinKey(m[1])===key});
+ return distinctSenses([...explicit,e.contextPt,...f,...(e.pt||[])])
+}
 function tokenPyHTML(pair,tokens,a,b){
  let str=prefs.script==='traditional'?pair[0]:pair[1],i=a,out='';
  const sym={'，':',','。':'.','；':';','！':'!','？':'?','：':':','、':',','“':'“','”':'”','……':'…'};
@@ -616,7 +659,7 @@ function renderChar(){
  panel.append(actions,ctx)}panel.append(masterControl(w))}
  let charEnt=checkLevel(s.pair[1][s.i],{});
  const charDetail=studyDisclosure('Detalhes do caractere',false);if(w&&w.b-w.a>1){const summary=charDetail.details.children[0];summary.innerHTML='<span class="compact-character"><span lang="zh">'+safe(s.shown)+'</span> '+toneHTML(s.py)+' <span class="compact-character-meaning">'+safe(s.meaning)+'</span></span>'}
- charDetail.content.innerHTML='<div class="study-character"><div class="mini-glyph" lang="zh">'+safe(s.shown)+'</div><div><div>'+toneHTML(s.py)+'</div><div class="mini-meaning">'+safe(s.meaning)+'</div><div class="study-subtitle">'+(s.shown!==s.ch?'Tradicional: '+safe(s.ch):d[3]!==s.ch?'Simplificado: '+safe(d[3]):'')+'</div>'+(charEnt?.char?'<div class="study-subtitle">Nível do caractere</div>'+levelHTML(charEnt,'char'):'')+(s.alt?'<div class="alt">Outras leituras: '+altReadingHTML(s.alt)+'</div>':'')+'</div></div>';
+ charDetail.content.innerHTML='<div class="study-character"><div class="mini-glyph" lang="zh">'+safe(s.shown)+'</div><div><div>'+toneHTML(s.py)+'</div><div class="mini-meaning">'+safe(s.meaning)+'</div><div class="study-subtitle">'+(s.shown!==s.ch?'Tradicional: '+safe(s.ch):d[3]!==s.ch?'Simplificado: '+safe(d[3]):'')+'</div>'+(charEnt?.char?'<div class="study-subtitle">Hanzi · primeira ocorrência</div>'+levelHTML(charEnt,'char'):'')+(s.alt?'<div class="alt">Outras leituras: '+altReadingHTML(s.alt)+'</div>':'')+'</div></div>';
  if(!w||w.b-w.a===1)charDetail.details.open=false;
  panel.append(charDetail.details);
  if(s.phrase&&(!w||s.phrase.entry[0].length>w.b-w.a)){
@@ -689,7 +732,7 @@ $('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');s
    settingRange(p,title,min,max,1,prefs[k],v=>v+' px',v=>adjust(()=>prefs[k]=v))
  }
  settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);line.append(studyBtn('Backup e restauração',backupPanel));p.append(line)};
-$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por pequenas orações. Seleções internas podem usar correspondências lexicais aproximadas, com o original em uma área separada.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':BOOK.id==='djavan-eu-te-devoro'?'<p>Djavan · <em>Eu Te Devoro</em>. Letra em português fornecida pelo leitor; tradução didática em mandarim, alinhada por versos e orações. A leitura em voz alta usa apenas a voz falada do dispositivo, sem melodia.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
+$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por pequenas orações. Seleções internas podem usar correspondências lexicais aproximadas, com o original em uma área separada.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':BOOK.id==='djavan-eu-te-devoro'?'<p>Djavan · <em>Eu Te Devoro</em>. Letra em português fornecida pelo leitor; tradução didática em mandarim, alinhada por versos e orações. A leitura em voz alta usa apenas a voz falada do dispositivo, sem melodia.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações de palavra foram conferidas com 5.000 entradas HSK 2.0 (2009) e 11.000 HSK 3.0 (programa 2025), da base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">chinese-typing-practice.com/data (Marpalo, CC BY 4.0)</a>. Para hanzi, mostramos a primeira ocorrência no vocabulário, não um nível de palavra isolada. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
 
 let vocabView='known';
 function vocabPanel(view=vocabView){
@@ -714,7 +757,7 @@ function vocabPanel(view=vocabView){
  p.append(list)
 }
 $('vocab').onclick=()=>vocabPanel();
-function exportKnownCSV(){let esc=s=>'"'+String(s).replaceAll('"','""')+'"',lines=['Hanzi;Pinyin;Português;Tradicional;HSK 2.0;HSK 3.0'];for(const[k,v]of Object.entries(known)){let e=LEX[k];if(e)lines.push([k,v.py||e.py.join(' '),v.meaning||e.pt[0],v.trad||e.t,e.l2||'',e.l3?hskLevel(e.l3):''].map(esc).join(';'))}let blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Biblioteca_Mandarim_Conhecidas.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function exportKnownCSV(){let esc=s=>'"'+String(s).replaceAll('"','""')+'"',lines=['Hanzi;Pinyin;Português;Tradicional;HSK 2.0;HSK 3.0'];for(const[k,v]of Object.entries(known)){let e=LEX[k];if(e)lines.push([k,v.py||e.py.join(' '),v.meaning||e.pt[0],v.trad||e.t,(e.levels?.[0]||[e.l2].filter(Boolean)).join('/'),(e.levels?.[1]||[e.l3].filter(Boolean)).map(hskLevel).join('/')].map(esc).join(';'))}let blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Biblioteca_Mandarim_Conhecidas.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function exportCSV(){let esc=s=>'"'+String(s).replaceAll('"','""')+'"';let lines=['Hanzi;Pinyin;Português;Tradicional'];for(let[c,d]of Object.entries(vocab)){if(!D[c])continue;lines.push([d.simplified||D[c][3],d.py||D[c][0],D[c][1],c].map(esc).join(';'))}let blob=new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob);let a=document.createElement('a');a.href=url;a.download='Biblioteca_Mandarim_Vocabulario.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 addEventListener('pagehide',flushReading);addEventListener('beforeunload',flushReading);
 
@@ -939,22 +982,22 @@ function addReview(w,pair,pi){
  cards[w.key]={key:w.key,py:w.py,meaning:wordSenses(w)[0]||'',context:ctx,due:Date.now(),s:0,d:0,last:0,reps:0,lapses:0,state:'new'};
  if(stage(w.key)<2)setMaster(w,2);store();showToast('Adicionada à revisão');
 }
-function panelMode(type){let page=['library','review','dashboard','import','backup','vocab'].includes(type);
+function panelMode(type){let page=['library','review','dashboard','import','backup','vocab','catalog'].includes(type);
  $('overlay').classList.toggle('apex-page',page);document.body.classList.toggle('page-open',page);document.body.classList.toggle('dialog-open',!page);
  activePage=page?type:'';if(page)songStop();navActive(type)}
-function navActive(type){let v=type==='library'||type==='import'||type==='backup'?'library':type==='review'||type==='vocab'?'review':type==='dashboard'?'dashboard':'reading';
+function navActive(type){let v=type==='library'||type==='import'||type==='backup'?'library':type==='review'||type==='vocab'||type==='catalog'?'review':type==='dashboard'?'dashboard':'reading';
  for(const b of document.querySelectorAll('#apex-nav button'))b.setAttribute('aria-current',String(b.dataset.page===v))}
 function cover(b){let c=b.kind==='song'?'song':b.id==='bras-cubas'?'bras-cubas':b.imported?'imported':(b.id==='incident'||b.id==='jung-ch1'||b.id==='silence-ch1')?b.id:'madman';return '<div class="library-cover '+c+'"><span class="cover-title" lang="zh">'+safe(b.zhTitle[prefs.script==='traditional'?0:1].slice(0,16))+'</span><span class="cover-author">'+safe(b.creator?.split(' · ')[0]||'鲁迅')+'</span></div>'}
 const bookCounts=new Map();
 function counts(b){if(bookCounts.has(b.id))return bookCounts.get(b.id);let map=new Map(),dist=[0,0,0,0],n=0;
- for(const c of b.chapters)for(const line of c.tokens)for(const t of line){let k=t[2],level=LEX[k]?.l2||0;map.set(k,(map.get(k)||0)+1);dist[level===0?3:level<=2?0:level<=4?1:2]++;n++}
+ for(const c of b.chapters)for(const line of c.tokens)for(const t of line){let k=t[2],level=contextLevel(k,LEX[k]||ensureCatalogEntry(k),t[3])?.l2||0;map.set(k,(map.get(k)||0)+1);dist[level===0?3:level<=2?0:level<=4?1:2]++;n++}
  let r={map,dist,n};bookCounts.set(b.id,r);return r}
 function coverage(b){let c=counts(b),n=0;for(const [k,count] of c.map)if(stage(k)===4)n+=count;return c.n?Math.round(n/c.n*100):0}
 function bookDifficulty(b){let c=counts(b),n=c.dist[1]+c.dist[2]+c.dist[3];return n/c.n>.45?'Mais exigente':n/c.n>.22?'Intermediária':'Mais acessível'}
 function bars(b){let {dist,n}=counts(b);return '<div class="hsk-dist" title="Ocorrências por HSK 2.0: básico, intermediário, avançado e fora da lista">'+dist.map((v,i)=>'<span style="flex:'+v+';background:'+['var(--tone2)','var(--tone3)','var(--tone4)','var(--muted)'][i]+'"></span>').join('')+'</div>'}
 function libraryPage(){
  if(!rendering&&$('overlay').hidden)reading=scrollRatio();store();openPanel('library','HSK Books','阅读 · Imersão em mandarim');
- const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';const actions=document.createElement('div');actions.className='library-actions';actions.append(studyBtn('Backup',backupPanel),studyBtn('+ Adicionar',importPanel,true));head.append(actions);p.append(head);
+ const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';const actions=document.createElement('div');actions.className='library-actions';actions.append(studyBtn('Backup',backupPanel),studyBtn('+ Adicionar',importPanel,true));head.append(actions);p.append(head);const catalogLink=studyBtn('Catálogo HSK · palavras e hanzi',catalogPanel);catalogLink.classList.add('catalog-entry');p.append(catalogLink);
  if(!threeBody)p.append(note('O Problema dos Três Corpos não carregou. Recarregue a página para tentar novamente.'));
  if(!bras)p.append(note('Memórias Póstumas de Brás Cubas não carregou. Recarregue a página para tentar novamente.'));
  if(!djavan)p.append(note('Eu Te Devoro não carregou. Recarregue a página para tentar novamente.'));
@@ -1092,9 +1135,9 @@ function seedFromCurrentChapter(limit=8){
     const pair=ch.paras[pi],toks=ch.tokens[pi]||[];
     for(const tk of toks){
       if(added>=limit)break;
-      const k=tk[2],e=LEX[k];
+      const k=tk[2],e=contextLevel(k,LEX[k]||ensureCatalogEntry(k),tk[3]);
       if(!e||cards[k]||stage(k)===4||(!e.l2&&!e.l3))continue;
-      if(seedLevel!=='all'&&e[seedLevel.split(':')[0]]!==Number(seedLevel.split(':')[1]))continue;
+      if(seedLevel!=='all'&&!matchesLevel(e,seedLevel.split(':')[0],seedLevel.split(':')[1]))continue;
       const w={key:k,py:tk[3],entry:e,trad:e.t||e.trad||k};
       const context=wordContext({...w,a:tk[0],b:tk[1]},pair,pi);
       cards[k]={key:k,py:tk[3],meaning:wordSenses(w)[0]||'',context,due:Date.now(),ease:2.5,ivl:0,step:0,s:0,d:0,last:0,reps:0,lapses:0,state:'new'};
@@ -1152,14 +1195,17 @@ function chooseWords(){
   function draw(){
     seedLevel=levels.value;list.replaceChildren();
     const [field,level]=seedLevel.split(':');
-    const keys=[...new Set(CH[chapter].tokens.flat().map(t=>t[2]))].filter(k=>{
-      const e=LEX[k];return e&&!cards[k]&&stage(k)!==4&&(seedLevel==='all'?e.l2||e.l3:e[field]===+level)
-    });
+    const seen=new Map();
+    for(const t of CH[chapter].tokens.flat()){
+      const k=t[2],e=contextLevel(k,LEX[k]||ensureCatalogEntry(k),t[3]);
+      if(e&&!cards[k]&&stage(k)!==4&&(seedLevel==='all'?e.l2||e.l3:matchesLevel(e,field,level))&&!seen.has(k))seen.set(k,t);
+    }
+    const keys=[...seen.keys()];
     add.disabled=!keys.length;add.textContent='Adicionar '+Math.min(8,keys.length);
     list.append(note(keys.length?'Próximas palavras da seção':'Nenhuma palavra nova neste nível e seção.'));
     for(const k of keys.slice(0,8)){
       const row=document.createElement('div');row.className='word-preview';
-      row.innerHTML='<strong lang="zh">'+safe(prefs.script==='traditional'?LEX[k].t||k:k)+'</strong> '+pyHTML(LEX[k].py||[])+'<small>'+safe(LEX[k].pt?.[0]||'')+'</small>';
+      row.innerHTML='<strong lang="zh">'+safe(prefs.script==='traditional'?LEX[k].t||k:k)+'</strong> '+pyHTML(seen.get(k)[3]||[])+'<small>'+safe(wordSenses({key:k,entry:LEX[k],py:seen.get(k)[3]})[0]||'')+'</small>';
       list.append(row)
     }
   }
@@ -1318,8 +1364,8 @@ function reviewPanel(reset=true){
   qPanel.append(levels);
 
   const filtered=all.filter(c=>{
-    const e=LEX[c.key], [field,level]=levelFilter.split(':');
-    if(levelFilter==='none'?(e?.l2||e?.l3):levelFilter!=='all'&&e?.[field]!==+level)return false;
+    const e=contextLevel(c.key,LEX[c.key]||ensureCatalogEntry(c.key),c.py), [field,level]=levelFilter.split(':');
+    if(levelFilter==='none'?(e?.l2||e?.l3):levelFilter!=='all'&&!matchesLevel(e,field,level))return false;
     if(reviewFilter==='due')return c.due<=now;
     if(reviewFilter==='new')return c.state==='new';
     if(reviewFilter==='learning')return c.state==='learning'||c.state==='relearning';
@@ -1360,12 +1406,76 @@ function dashboard(){openPanel('dashboard','Progresso','Dados registrados neste 
  for(const [label,value,sub] of [['Dominadas',mastered.length,'Palavras únicas'],['Hanzi em palavras dominadas',chars.size,'Não é teste isolado'],['Tempo ativo',Math.floor(total/60)+' min','Nesta versão'],['Consultas / revisões',lookups+' / '+reviews,'Nesta versão']])stat.innerHTML+='<div class="apex-stat"><span class="apex-muted">'+safe(label)+'</span><strong>'+safe(value)+'</strong><span class="apex-muted">'+safe(sub)+'</span></div>';p.append(stat);
  let h=document.createElement('h3');h.className='apex-section';h.textContent='Últimos 7 dias';p.append(h);
  let days=Array.from({length:7},(_,i)=>{let d=new Date();d.setDate(d.getDate()-6+i);return [localDate(+d),d]});let max=Math.max(1,...days.map(([k])=>activity[k]?.seconds||0)),chart=document.createElement('div');chart.className='apex-chart';for(let [key,date] of days){let v=activity[key]?.seconds||0,el=document.createElement('div');el.innerHTML='<span>'+Math.floor(v/60)+'m</span><i style="height:'+Math.max(2,v/max*75)+'px"></i><span>'+date.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')+'</span>';chart.append(el)}p.append(chart,note('Tempo ativo com a tela de leitura visível; não contabiliza períodos longos de inatividade.'));
- let h2=document.createElement('h3');h2.className='apex-section';h2.textContent='Cobertura HSK 2.0';p.append(h2);let totals=[0,0,0,0,0,0,0],done=totals.slice();for(const [k,r] of HSK.words){if(r[3]>=1&&r[3]<=6){totals[r[3]]++;if(stage(k)===4)done[r[3]]++}}for(let i=1;i<=6;i++){let e=document.createElement('div');e.className='apex-bar';let n=totals[i]?100*done[i]/totals[i]:0;e.innerHTML='<span>HSK '+i+'</span><div class="library-track"><span style="width:'+n+'%"></span></div><span>'+done[i]+' / '+totals[i]+'</span>';p.append(e)}
+ let h2=document.createElement('h3');h2.className='apex-section';h2.textContent='Cobertura HSK por grafia';p.append(h2);
+ const ctl=document.createElement('div');ctl.className='apex-filter';const barsPanel=document.createElement('div');p.append(ctl,barsPanel);
+ function drawHSK(v){ctl.replaceChildren();for(const ver of [2,3]){const btn=studyBtn('HSK '+ver+'.0',()=>drawHSK(ver));btn.setAttribute('aria-pressed',String(v===ver));ctl.append(btn)}
+  barsPanel.replaceChildren();const totals=Array(8).fill(0),done=totals.slice();for(const [k,r] of HSK.words){const n=r[v+1];if(n){totals[n]++;if(stage(k)===4)done[n]++}}
+  for(let i=1;i<=(v===2?6:7);i++){let e=document.createElement('div');e.className='apex-bar';let n=totals[i]?100*done[i]/totals[i]:0;e.innerHTML='<span>HSK '+hskLevel(i)+'</span><div class="library-track"><span style="width:'+n+'%"></span></div><span>'+done[i]+' / '+totals[i]+'</span>';barsPanel.append(e)}
+  barsPanel.append(note('Cada grafia conta uma única vez no seu primeiro nível; consulte outras acepções no catálogo.'));
+ }
+ drawHSK(3);p.append(studyBtn('Abrir catálogo HSK',catalogPanel,true));
  let h3=document.createElement('h3');h3.className='apex-section';h3.style.marginTop='24px';h3.textContent='Por obra';p.append(h3);for(const b of BOOKS){let el=document.createElement('div');el.className='apex-list-item';el.innerHTML='<div>'+safe(b.title)+'<small>'+progressOf(b)+'% lido · '+coverage(b)+'% ocorrências dominadas</small><div class="library-track"><span style="width:'+progressOf(b)+'%"></span></div></div>';p.append(el)}
  p.append(note('As estatísticas históricas anteriores a esta versão não foram estimadas. Os estados conhecidos existentes foram preservados.'),studyBtn('Backup e restauração',backupPanel));
 }
 
-function masteryPanel(){openPanel('vocab','Vocabulário','Domínio compartilhado entre todas as obras');let p=$('panel'),top=document.createElement('div');top.className='apex-actions';top.append(studyBtn('Hanzi salvos / Anki',()=>vocabPanel('saved')),studyBtn('Conhecidas / Anki',()=>vocabPanel('known')),studyBtn('Revisão',reviewPanel,true));p.append(top);
+let catalogVersion=3,catalogKind='word',catalogLevel='all',catalogStatus='all',catalogQuery='',catalogPage=0;
+function catalogPanel(){
+ openPanel('catalog','Catálogo HSK','Vocabulário e hanzi · HSK 2.0 e 3.0');
+ const p=$('panel'),controls=document.createElement('div');controls.className='catalog-controls';
+ const search=input('Buscar hanzi, pinyin ou português');search.type='search';search.setAttribute('aria-label','Buscar no catálogo HSK');search.value=catalogQuery;
+ const versions=document.createElement('div');versions.className='choices';
+ const kinds=document.createElement('div');kinds.className='choices';
+ const level=document.createElement('select');level.className='apex-input';level.setAttribute('aria-label','Nível do catálogo HSK');
+ const state=document.createElement('select');state.className='apex-input';state.setAttribute('aria-label','Estado de domínio');for(const [v,label] of [['all','Todas as palavras'],['new','A estudar'],['known','Dominadas'],['review','No baralho']])state.add(new Option(label,v));state.value=catalogStatus;
+ const filterRow=document.createElement('div');filterRow.className='catalog-filter-row';filterRow.append(level,state);
+ const result=note('');result.setAttribute('role','status');const list=document.createElement('div');list.className='catalog-list';const pager=document.createElement('div');pager.className='apex-actions catalog-pagination';
+ controls.append(versions,kinds,filterRow,search);p.append(controls,result,list,pager);
+ const norm=v=>String(v||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+ function toggleRows(){
+  versions.replaceChildren();kinds.replaceChildren();
+  for(const v of [2,3]){const btn=studyBtn('HSK '+v+'.0',()=>{catalogVersion=v;catalogLevel='all';catalogPage=0;toggleRows();draw()});btn.setAttribute('aria-pressed',String(v===catalogVersion));versions.append(btn)}
+  for(const [k,label] of [['word','Palavras'],['char','Hanzi']]){const btn=studyBtn(label,()=>{catalogKind=k;catalogPage=0;catalogLevel='all';toggleRows();draw()});btn.setAttribute('aria-pressed',String(k===catalogKind));kinds.append(btn)}
+  level.replaceChildren(new Option('Todos os níveis','all'));for(let n=1;n<=(catalogVersion===2?6:7);n++)level.add(new Option('Nível '+hskLevel(n),String(n)));level.value=catalogLevel;
+  state.hidden=catalogKind==='char';state.value=catalogStatus;
+ }
+ function draw(){
+  list.replaceChildren();pager.replaceChildren();
+  const vi=catalogVersion-2,q=norm(catalogQuery.trim()),table=catalogKind==='char'?HSK.chars:HSK.words;
+  const matches=[];
+  for(const [k,r] of table){const ls=catalogKind==='char'?[r[catalogVersion+1]].filter(Boolean):hskMeta.multi[k]?.levels[vi]||[r[catalogVersion+1]].filter(Boolean);
+    if(!ls.length||catalogLevel!=='all'&&!ls.includes(+catalogLevel))continue;
+    if(catalogKind==='word'&&(catalogStatus==='known'&&stage(k)!==4||catalogStatus==='new'&&stage(k)===4||catalogStatus==='review'&&!cards[k]))continue;
+    const alt=hskMeta.multi[k]?.readings.map(a=>a[2]).join(' ')||'';
+    if(q&&!norm([k,r[1],r[2].join(''),r[2].join(' '),alt,...r[6]].join(' ')).includes(q))continue;
+    matches.push([k,r,ls]);
+  }
+  matches.sort((a,b)=>a[2][0]-b[2][0]||a[0].localeCompare(b[0],'zh'));
+  const pageSize=50,total=Math.max(1,Math.ceil(matches.length/pageSize));catalogPage=Math.min(total-1,catalogPage);
+  result.textContent=matches.length.toLocaleString('pt-BR')+' '+(catalogKind==='char'?'hanzi':'grafias')+' · página '+(catalogPage+1)+' de '+total;
+  if(!matches.length)list.append(note('Nenhum resultado para esses filtros.'));
+  for(const [k,r,ls] of matches.slice(catalogPage*pageSize,(catalogPage+1)*pageSize)){
+    const row=document.createElement('article');row.className='catalog-row';const head=document.createElement('div');head.className='catalog-row-head';
+    const glyph=document.createElement('div');glyph.className='catalog-glyph';glyph.lang='zh';glyph.textContent=prefs.script==='traditional'?r[1]:k;
+    const info=document.createElement('div');info.className='catalog-info';
+    const py=document.createElement('div');py.className='catalog-pinyin';py.innerHTML=pyHTML(r[2]);const desc=document.createElement('div');desc.className='catalog-meaning';desc.textContent=r[6].join(' · ');
+    const e=catalogKind==='word'?ensureCatalogEntry(k):{char:[r[3],r[4]]};
+    const levels=document.createElement('div');levels.innerHTML=levelHTML(e,catalogKind==='char'?'char':'word');info.append(py,desc,levels);head.append(glyph,info);row.append(head);
+    if(catalogKind==='word'){
+      const meta=hskMeta.multi[k];if(meta&&meta.readings.length){const details=studyDisclosure('Leituras e níveis do programa',false);const unique=new Map();for(const a of meta.readings.filter(a=>a[0]===catalogVersion)){let id=a[2]+'|'+a[1],ps=unique.get(id)||[a[2],a[1],[]];if(a[3]&&!ps[2].includes(a[3]))ps[2].push(a[3]);unique.set(id,ps)}
+       for(const [pron,l,poses] of unique.values()){const t=document.createElement('div');t.textContent=pron+' · HSK '+hskLevel(l)+(poses.length?' · '+poses.map(pos=>({noun:'substantivo',verb:'verbo',adverb:'advérbio',adjective:'adjetivo',measure:'classificador',numeral:'numeral',pronoun:'pronome',preposition:'preposição',conjunction:'conjunção',particle:'partícula',auxiliary:'auxiliar',interjection:'interjeição',onomatopoeia:'onomatopeia',suffix:'sufixo',prefix:'prefixo',idiom:'expressão'})[pos]||pos).join(', '):'');details.content.append(t)}row.append(details.details)}
+      const actions=document.createElement('div');actions.className='catalog-row-actions';const w={key:k,entry:e,trad:r[1],py:r[2]};const knownBtn=compactKnown(w);
+      const add=studyBtn(cards[k]?'✓ No baralho':'+ Revisar',()=>{if(cards[k])return;cards[k]={key:k,py:r[2],meaning:wordSenses(w)[0]||r[6][0],context:{zh:k,trad:r[1],pt:r[6][0],book:'Catálogo HSK'},due:Date.now(),state:'new',s:0,d:0,last:0,reps:0,lapses:0};if(stage(k)<2)setMaster(w,2);store();add.textContent='✓ No baralho';add.disabled=true;showToast('Adicionada à revisão')});
+      add.disabled=!!cards[k];actions.append(knownBtn,add);row.append(actions)
+    }
+    list.append(row);
+  }
+  const prev=studyBtn('‹ Anterior',()=>{catalogPage--;draw();$('panel').scrollTop=0}),next=studyBtn('Próxima ›',()=>{catalogPage++;draw();$('panel').scrollTop=0});prev.disabled=catalogPage===0;next.disabled=catalogPage>=total-1;pager.append(prev,next);
+ }
+ search.oninput=()=>{catalogQuery=search.value;catalogPage=0;draw()};level.onchange=()=>{catalogLevel=level.value;catalogPage=0;draw()};state.onchange=()=>{catalogStatus=state.value;catalogPage=0;draw()};
+ toggleRows();draw();
+ const source=note('Palavras: nível conforme o programa; acepções com grafia igual são agrupadas. Hanzi: primeiro nível em que aparecem no vocabulário, não uma classificação de palavra. Fonte: Marpalo / chinese-typing-practice.com/data (CC BY 4.0).');p.append(source,studyBtn('Voltar à biblioteca',libraryPage));
+}
+function masteryPanel(){openPanel('vocab','Vocabulário','Domínio compartilhado entre todas as obras');let p=$('panel'),top=document.createElement('div');top.className='apex-actions';top.append(studyBtn('Catálogo HSK',catalogPanel,true),studyBtn('Hanzi salvos / Anki',()=>vocabPanel('saved')),studyBtn('Conhecidas / Anki',()=>vocabPanel('known')),studyBtn('Revisão',reviewPanel));p.append(top);
  let search=input('Buscar palavra ou pinyin');p.append(search);let filters=document.createElement('div');filters.className='apex-filter';p.append(filters);let list=document.createElement('div');list.className='apex-list';p.append(list);let filter=-1;
  let keys=[...new Set([...Object.keys(mastery),...Object.keys(known),...Object.keys(cards)])].filter(k=>LEX[k]);
  function draw(){filters.replaceChildren();for(let n=-1;n<5;n++){let b=studyBtn(n<0?'Todas':MASTER[n],()=>{filter=n;draw()});b.setAttribute('aria-pressed',String(filter===n));filters.append(b)}list.replaceChildren();let q=search.value.trim().toLowerCase(),matches=keys.filter(k=>(filter<0||stage(k)===filter)&&(k+' '+(LEX[k].py||[]).join(' ')+' '+(LEX[k].pt||[]).join(' ')).toLowerCase().includes(q));if(!matches.length){list.append(note('Nenhuma palavra neste estado. Marque palavras no dicionário durante a leitura.'));return}for(let k of matches.slice(0,250)){let e=LEX[k],item=document.createElement('div');item.className='apex-list-item';let left=document.createElement('div');left.innerHTML='<strong>'+safe(k)+'</strong> '+pyHTML(e.py||[])+'<small>'+safe(e.pt[0]||'')+' · '+safe(hskText(e))+'</small>';let sel=document.createElement('select');sel.className='apex-input';sel.style.width='115px';sel.setAttribute('aria-label','Domínio de '+k);MASTER.forEach((label,n)=>{let o=document.createElement('option');o.value=n;o.textContent=label;o.selected=stage(k)===n;sel.append(o)});sel.onchange=()=>{setMaster({key:k,py:e.py||[],entry:e,trad:e.t},Number(sel.value));draw()};item.append(left,sel);list.append(item)}if(matches.length>250)list.append(note('Mostrando 250 de '+matches.length+' palavras. Use a busca para localizar outras.'))}
