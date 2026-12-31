@@ -9,9 +9,26 @@ async function loadJSON(path) {
 }
 async function loadBras(){
   const data=await loadJSON('./data/bras-cubas.json');
-  const chunks=await Promise.all(data.parts.map(p=>loadJSON('./data/'+p)));
+  const [chunks,alignmentParts]=await Promise.all([
+    Promise.all(data.parts.map(p=>loadJSON('./data/'+p))),
+    Promise.all(Array.from({length:5},(_,i)=>loadJSON('./data/bras-alignment-'+String(i+1).padStart(2,'0')+'.json')))
+  ]);
   data.book.chapters=chunks.flat();
-  if(data.book.chapters.length!==161)throw Error('Dados incompletos de Brás Cubas');
+  const alignment=alignmentParts.flat();
+  if(data.book.chapters.length!==161||alignment.length!==161)throw Error('Dados incompletos de Brás Cubas');
+  // Keep the original Portuguese intact, while giving each small clause its own offsets.
+  data.book.chapters.forEach((c,i)=>{
+    if(c.paras.length!==alignment[i].length)throw Error('Alinhamento incompatível no capítulo '+i);
+    c.alignment=alignment[i];
+    c.translation=c.alignment.map(([pt,ranges],j)=>{
+      let a=0,p=0;const result=ranges.map(([end,ptEnd])=>{
+        if(end<=a||ptEnd<=p)throw Error('Intervalo de tradução inválido');
+        const segment=[a,end,pt.slice(p,ptEnd).trim()];a=end;p=ptEnd;return segment;
+      });
+      if(a!==c.paras[j][1].length||p!==pt.length)throw Error('Alinhamento incompleto');
+      return result;
+    });
+  });
   return data;
 }
 const [bookData, dictionaryData, hskRows, threeBody, bras] = await Promise.all([
@@ -144,7 +161,7 @@ function render(nextRatio=0){clearTextSelection();$('current-title').textContent
 let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=chapterCaption(chapter);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
  const heading=document.createElement('h3');heading.className='pt-title';heading.textContent=prefs.language==='pt'?'Notas do capítulo':'注释 · Notas do capítulo';sect.append(heading)
 }
-if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=joinTranslation(CH[chapter].translation[i])||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
+if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
 let end=document.createElement('div');end.className='chapter-end';let btn=document.createElement('button');btn.className='secondary';btn.textContent=chapter<CH.length-1?(numbered()?'Próximo capítulo →':'Próxima seção →'):'Concluir leitura';btn.onclick=()=>{if(chapter<CH.length-1){go(chapter+1,0)}else{reading=1;restoreRatio(1);updateProgress(true);store();showToast('Leitura concluída!');btn.textContent='✓ Leitura concluída';btn.disabled=true}};end.append(btn);if(chapter===CH.length-1){let lib=document.createElement('button');lib.className='secondary';lib.textContent='Biblioteca';lib.onclick=libraryPanel;end.append(lib)}b.append(end);
 $('prev').disabled=chapter===0;$('next').disabled=chapter===CH.length-1;reading=Math.max(0,Math.min(1,nextRatio));requestAnimationFrame(()=>{restoreRatio(reading);requestAnimationFrame(()=>{rendering=false;updateProgress(true);store()})})}
 function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.min(total,start[chapter]+weights[chapter]*reading),pct=Math.round(n/total*100);$('section-label').textContent=chapterCaption(chapter)+(BOOK.kind==='song'||isBras()&&chapter===0?'':' de '+(isBras()?160:CH.length));$('pct').textContent=pct+'%';$('seek').value=Math.round(n/total*1000);$('seek').setAttribute('aria-valuetext',pct+'% do livro')}
@@ -182,7 +199,11 @@ function translateRange(start,end){
  cancelPick();showTranslation({chapter,groups,selected:groups.map(g=>g.snippet).join('\n')})
 }
 function pickPhrase(pi,i){
- const text=CH[chapter].paras[pi][1],stop=/[。！？!?…]/u;
+ const current=CH[chapter],text=current.paras[pi][1],stop=/[。！？!?…]/u;
+ if(current.alignment){
+  const segment=current.translation[pi].find(x=>x[0]<=i&&i<x[1]);
+  if(segment){translateRange({pi,a:segment[0],b:segment[1]},{pi,a:segment[0],b:segment[1]});return}
+ }
  let a=i,b=i+1;
  while(a>0&&!stop.test(text[a-1]))a--;
  while(b<text.length&&!stop.test(text[b-1]))b++;
@@ -564,7 +585,7 @@ $('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');s
    settingRange(p,title,min,max,1,prefs[k],v=>v+' px',v=>adjust(()=>prefs[k]=v))
  }
  settingRange(p,'Entrelinhas',1.55,2.5,.05,prefs.leading,v=>v.toFixed(2),v=>adjust(()=>prefs.leading=v));settingChoices(p,'Destacar palavras conhecidas',[[true,'Sim'],[false,'Não']],prefs.showKnown!==false,v=>{prefs.showKnown=v;refreshHighlights();refreshRubies();store()});let tones=document.createElement('div');tones.className='field';tones.innerHTML='<div class="field-title">Cores dos tons do pinyin</div>';tones.append(toneLegend());p.append(tones);let line=document.createElement('div');line.className='field';let b=document.createElement('button');b.className='secondary';b.textContent='Ativar leitura imersiva';b.onclick=()=>{closePanel();setFocus(true)};line.append(b);p.append(line)};
-$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por parágrafo e, quando possível, por frase.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
+$('about').onclick=()=>{openPanel('about',BOOK.title,BOOK.zhTitle[0]+' · '+(BOOK.creator||'Lu Xun · '+BOOK.year));let a=document.createElement('div');a.className='about';a.innerHTML=(isBras()?'<p>Machado de Assis · 1881. Texto português: Edições Câmara, 2018 (PDF fornecido). Tradução integral de estudo em mandarim, gerada para o leitor, não uma edição literária oficial. Nomes próprios em alfabeto latino. Tradução contextual alinhada por pequenas orações. Seleções internas podem usar correspondências lexicais aproximadas, com o original em uma área separada.</p>':BOOK.imported?'<p>Conteúdo importado localmente. Traduções de frase apenas quando fornecidas; HSK e pronúncia usam a base local e podem exigir revisão.</p>':!['madman','incident','ipanema'].includes(BOOK.id)?'<p>'+safe(BOOK.creator||'')+' · '+safe(BOOK.summary||BOOK.title)+'</p>':BOOK.kind==='song'?'<p>Trecho em mandarim e português fornecido por você para estudo. Não é apresentado como tradução oficial. A leitura em voz alta usa a voz falada do aparelho, sem melodia.</p>':'<p>Texto integral de Lu Xun em domínio público. A edição consultada é <a href="'+safe(BOOK.source)+'" target="_blank" rel="noopener noreferrer">'+safe(BOOK.sourceLabel)+'</a>. Tradução própria em português; segmentação em seções para facilitar o estudo.</p>')+'<p>Toque em um hanzi para consultar pinyin, significado e HSK. Selecione uma frase para tradução contextual. Marque palavras como conhecidas; elas ficam destacadas em toda a biblioteca.</p><p>Após o carregamento, a leitura e as consultas usam dados locais. As classificações HSK 2.0 e 3.0 vêm das listas do Apex Idiomas, base <a href="https://github.com/marpalo/hsk-vocabulary-dataset" target="_blank" rel="noopener noreferrer">Marpalo (CC BY 4.0)</a>. Leituras contextuais e traduções podem conter aproximações. O áudio depende das vozes instaladas no aparelho.</p><p>Progresso separado por obra, preferências e vocabulário compartilhado são gravados neste navegador.</p>';if(!canStore)a.innerHTML+='<p>⚠️ Armazenamento local indisponível neste navegador.</p>';$('panel').append(a)};
 
 let vocabView='known';
 function vocabPanel(view=vocabView){
@@ -652,8 +673,60 @@ function syllableExact(group,ci){
  const p=PHRASES.find(x=>x[0]===orig);
  return p?p[2]:null;
 }
+// The original book is aligned by clauses; a sub-clause may only have a lexical correspondence.
+function semanticBounds(text,a,b){
+ while(a<b&&/[\p{P}\p{Z}\s]/u.test(text[a]))a++;
+ while(b>a&&/[\p{P}\p{Z}\s]/u.test(text[b-1]))b--;
+ return [a,b];
+}
+function literalSelection(c,g,a,b){
+ const list=c.tokens[g.pi].filter(t=>t[0]<b&&t[1]>a);
+ const words=list.map(t=>{
+  const entry=LEX[t[2]],defs=entry?.pt||[];
+  const meaning=defs.find(x=>x&&!/^Tradução indisponível|^Não catalogado/i.test(x));
+  return t[2]+' — '+(meaning?meaning.split(';')[0].replace(/^\([^)]*\)\s*/,'').trim()||meaning:'sem tradução lexical confirmada');
+ });
+ return words.join(' · ')||g.txt.slice(a,b);
+}
+function brasSelection(sel,g){
+ const c=CH[sel.chapter],row=c.alignment[g.pi],segments=c.translation[g.pi];
+ const anchors=row[2],pt=row[0],matches=segments.filter(x=>x[0]<g.b&&x[1]>g.a);
+ if(!matches.length)return null;
+ let parts=[],partial=false,gloss=false,approx=false;
+ for(const seg of matches){
+   const a=Math.max(g.a,seg[0]),b=Math.min(g.b,seg[1]);
+   const [sa,sb]=semanticBounds(g.txt,seg[0],seg[1]);
+   if(a<=sa&&b>=sb){parts.push(seg[2]);continue}
+   partial=true;
+   const [left,right]=semanticBounds(g.txt,a,b);
+   // Match short selected phrases to their Portuguese words where the bilingual
+   // alignment has sufficient evidence. Never interpolate character lengths.
+   const found=anchors.filter(t=>t[0]>=left&&t[1]<=right);
+   const selectedTokens=c.tokens[g.pi].filter(t=>t[0]<right&&t[1]>left);
+   const first=found[0],last=found.at(-1);
+   const functionWords=new Set(['这','那','个','位','部','本','只','条','张','件','名','些','的','了','着','过','地','得','一']);
+   const contentTokens=selectedTokens.filter(t=>!functionWords.has(t[2]));
+   const covered=contentTokens.filter(t=>found.some(f=>t[0]===f[0]&&t[1]===f[1])).length;
+   const coverage=contentTokens.length?covered/contentTokens.length:0;
+   let ptA=first?.[2],ptB=last?.[3];
+   if(first&&last&&coverage>=.6&&first[0]-left<=3&&right-last[1]<=3&&ptB>ptA){
+     // Keep an adjacent demonstrative/article when it is present in the selected Chinese.
+     const prefix=g.txt.slice(left,first[0]);
+     if(/^[这那這]/u.test(prefix)){
+       const det=pt.slice(Math.max(0,ptA-18),ptA).match(/\b(?:este|esta|estes|estas|esse|essa|esses|essas|aquele|aquela|aqueles|aquelas)\s+$/i);
+       if(det)ptA-=det[0].length;
+     }
+     parts.push(pt.slice(ptA,ptB));approx=true;
+   }else{
+     parts.push(literalSelection(c,g,a,b));gloss=true;
+   }
+ }
+ const start=matches[0][0],end=matches.at(-1)[1];
+ return {text:parts.join(' ').trim(),expanded:false,source:g.snippet,sentence:joinTranslation(matches),sentenceSource:g.txt.slice(start,end),sentenceStart:start,sentenceEnd:end,hasContext:partial,exact:null,partial,gloss,approx};
+}
 function contextualSelection(sel){
  return sel.groups.map(g=>{
+  if(CH[sel.chapter].alignment)return brasSelection(sel,g);
   const segments=CH[sel.chapter].translation[g.pi];
   const matches=segments.filter(x=>x[0]<g.b&&x[1]>g.a);
   if(!matches.length)return {text:'Tradução de frase não fornecida',expanded:false,source:g.snippet,sentence:'Tradução de frase não fornecida',sentenceSource:g.snippet,sentenceStart:g.a,sentenceEnd:g.b,hasContext:false,exact:null};
@@ -688,16 +761,17 @@ function showTranslation(sel){
  const study=selectedStudy(sel),original=sel.selected;
  selectionActionPressed=false;openPanel('translation','Tradução');
  const panel=$('panel'),hero=document.createElement('div');hero.className='study-hero';
- const sourceLang=prefs.script==='traditional'?'zh-Hant':'zh-Hans',one=study.length===1?study[0]:null,single=one&&one.exact;
+ const sourceLang=prefs.script==='traditional'?'zh-Hant':'zh-Hans',one=study.length===1?study[0]:null,aligned=!!CH[sel.chapter].alignment,single=one&&one.exact&&(!aligned||results[0].partial);
  const source=document.createElement('div');source.className='selection-heading';source.lang=sourceLang;source.textContent=original;hero.append(source);
  const py=document.createElement('div');py.className='selection-pinyin';py.setAttribute('aria-label','Pinyin da seleção');py.innerHTML=study.map(g=>g.py).join('<br>');hero.append(py);
- let lab=document.createElement('div');lab.className='study-subtitle';lab.textContent=single?'Sentido do trecho':results.some(x=>x.expanded)?'Tradução da oração em contexto':'Português';hero.append(lab);
- let res=document.createElement('div');res.className='translation-result';res.textContent=single||results.map((x,i)=>study[i].exact||x.text).join('\n\n');hero.append(res);
+ let lab=document.createElement('div');lab.className='study-subtitle';lab.textContent=single?'Sentido do trecho':aligned?(results.some(x=>x.gloss)?'Sentido literal do trecho':results.some(x=>x.approx)?'Correspondência aproximada':'Tradução do trecho'):results.some(x=>x.expanded)?'Tradução da oração em contexto':'Português';hero.append(lab);
+ let res=document.createElement('div');res.className='translation-result';res.textContent=single||results.map((x,i)=>(!aligned||x.partial)&&study[i].exact||x.text).join('\n\n');hero.append(res);
  if(results.some(x=>x.expanded)&&!single){let n=document.createElement('p');n.className='study-note';n.textContent='A seleção foi ampliada à oração correspondente para preservar o sentido.';hero.append(n)}
+ if(aligned&&!single&&results.some(x=>x.gloss||x.approx)){const n=document.createElement('p');n.className='study-note';n.textContent=results.some(x=>x.gloss)?'Não há equivalência exata cadastrada para toda esta seleção. A glosa mostra apenas o vocabulário selecionado; abra a oração abaixo para entender o contexto.':'Correspondência lexical aproximada com o original em português. A oração completa fica disponível abaixo.';hero.append(n)}
  panel.append(hero);
  if(one&&one.alternatives.length)panel.append(studySection('Outras traduções possíveis',sensesHTML(one.alternatives)));
  if(results.some(x=>x.hasContext||x.expanded)||single){
-  let c=studyDisclosure('Frase completa',!single&&results.some(x=>x.expanded));
+  let c=studyDisclosure(aligned?'Oração correspondente no original':'Frase completa',!aligned&&!single&&results.some(x=>x.expanded));
   results.forEach((x,i)=>{let zh=document.createElement('div');zh.className='translation-context-zh';zh.lang=sourceLang;zh.textContent=x.sentenceSource;
    let py=document.createElement('div');py.className='translation-context-py';const st=study[i];py.innerHTML=tokenPyHTML(st.pair,st.tokens,x.sentenceStart,x.sentenceEnd);
    let pt=document.createElement('div');pt.className='translation-context';pt.textContent=x.sentence;c.content.append(zh,py,pt)});
