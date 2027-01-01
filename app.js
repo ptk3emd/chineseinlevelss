@@ -3,7 +3,7 @@
 'use strict';
 
 async function loadJSON(path) {
-  const response=await fetch(path+(path.includes('?')?'&':'?')+'v=20261231-audit');
+  const response=await fetch(path+(path.includes('?')?'&':'?')+'v=20270101-study');
   if (!response.ok) throw new Error(path + ': HTTP ' + response.status);
   return response.json();
 }
@@ -215,7 +215,7 @@ function numbered(){return isThreeBody()||isBras()}
 function chapterCaption(i){return BOOK.kind==='song'?'Letra':isBras()?(i===0?'Abertura':'Capítulo '+i): (isThreeBody()?'Capítulo ':'Seção ')+(i+1)}
 function chapterCount(){return isBras()?'160 capítulos + abertura':CH.length+(isThreeBody()?' capítulos':' seções')}
 let canStore=true, restoring=false, stored={};try{stored=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){canStore=false}
-let prefs={theme:'dark',size:31,leading:1.95,script:'simplified',focus:false,language:'zh',showKnown:true,pinyin:'off',...stored.prefs};
+let prefs={theme:'dark',size:31,leading:1.95,script:'simplified',focus:false,language:'zh',showKnown:true,pinyin:'unknown',...stored.prefs};
 prefs.theme=prefs.theme==='dark'?'dark':'light';prefs.size=Math.min(46,Math.max(20,Number(prefs.size)||31));prefs.leading=Math.min(2.5,Math.max(1.55,Number(prefs.leading)||1.95));prefs.script=prefs.script==='traditional'?'traditional':'simplified';prefs.language=prefs.language==='pt'?'pt':'zh';
 let positions=stored.positions&&typeof stored.positions==='object'&&!Array.isArray(stored.positions)?stored.positions:{madman:{chapter:Number(stored.chapter)||0,ratio:Number(stored.ratio)||0}};
 for(const raw of (Array.isArray(stored.imports)?stored.imports:[])){if(validateRaw(raw)&&!BOOKS.some(b=>b.id===raw.id)){try{BOOKS.push(hydrateImport(raw))}catch(e){console.warn('Importação local não carregada',e)}}}
@@ -227,6 +227,7 @@ const bounded=(v,lo,hi)=>Math.max(lo,Math.min(hi,Number(v)||0));
 let chapter=bounded(positions[bookId]?.chapter,0,CH.length-1)|0;
 let vocab=stored.vocab&&typeof stored.vocab==='object'&&!Array.isArray(stored.vocab)?stored.vocab:{};
 let known=stored.known&&typeof stored.known==='object'&&!Array.isArray(stored.known)?stored.known:{};
+installRadicals();
 for(const k of new Set([...Object.keys(known),...Object.keys(stored.cards||{}),...Object.keys(stored.mastery||{})]))if(!LEX[k])ensureCatalogEntry(k);
 for(const k of Object.keys(known))if(!LEX[k]||!known[k])delete known[k];
 let reading=bounded(positions[bookId]?.ratio,0,1), selected=null, active=null, dialogType='',previousFocus=null,toastTimer,saveTimer,rendering=false,renderSerial=0,renderTarget=null;
@@ -290,24 +291,24 @@ function applyPrefs(){
    root.style.setProperty('--'+name,prefs[key]+'px');
  }
  document.querySelector('meta[name="theme-color"]').content=prefs.theme==='dark'?'#151719':'#ffffff';
- $('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all';pyBtn.setAttribute('aria-pressed',String(allOn));pyBtn.title=allOn?'Ocultar pinyin acima dos hanzi':'Mostrar pinyin acima dos hanzi'}}
+ $('book').lang=prefs.language==='pt'?'pt-BR':prefs.script==='traditional'?'zh-Hant':'zh-Hans';$('book').classList.toggle('portuguese',prefs.language==='pt');const langBtn=$('language');langBtn.textContent=prefs.language==='pt'?'中':'PT';langBtn.setAttribute('aria-pressed',String(prefs.language==='pt'));langBtn.setAttribute('aria-label',prefs.language==='pt'?'Voltar ao mandarim':'Ler o conto em português');langBtn.title=prefs.language==='pt'?'Voltar ao mandarim':'Ler em português';document.documentElement.dataset.theme=prefs.theme;document.documentElement.style.setProperty('--read-size',prefs.size+'px');document.documentElement.style.setProperty('--read-leading',prefs.leading);document.body.classList.toggle('focus',!!prefs.focus);const pyOn=prefs.pinyin==='all'||prefs.pinyin==='unknown'||prefs.mode==='study'||prefs.mode==='assisted';document.body.classList.toggle('pinyin-on',pyOn&&prefs.language!=='pt');const pyBtn=$('pinyin-toggle');if(pyBtn){const allOn=prefs.pinyin==='all';pyBtn.setAttribute('aria-pressed',String(prefs.pinyin!=='off'));pyBtn.title='Pinyin: '+(allOn?'sempre':prefs.pinyin==='unknown'?'apenas desconhecidas':'oculto')+' · tocar para alternar'}}
 function makeText(t,s,pi){const f=document.createDocumentFragment(), list=Array.from(prefs.script==='traditional'?t:s),orig=Array.from(t), tokens=pi>=0?CH[chapter].tokens[pi]:pi===-1?(CH[chapter].labelTokens||[]):pi===-2?BOOK.titleTokens:pi===-3?BOOK.authorTokens:[];let cursor=0;for(let i=0;i<list.length;i++){let c=list[i];if(han.test(orig[i])){let h=document.createElement('span');h.className='han';h.dataset.char=orig[i];h.dataset.index=i;h.dataset.p=pi;while(cursor<tokens.length&&tokens[cursor][1]<=i)cursor++;const tk=tokens[cursor];const k=tk&&tk[0]<=i&&i<tk[1]?tk[2]:s[i];h.dataset.knownKey=k;const syllable=tk?.[3]?.[i-tk[0]]||D[orig[i]]?.[0]||'';h.dataset.syllable=syllable;if(prefs.showKnown!==false&&known[k])h.classList.add('known-word');h.textContent=c;h.setAttribute('role','button');h.tabIndex=0;h.setAttribute('aria-label','Consultar '+c);f.append(h)}else f.append(document.createTextNode(c))}return f}
-function render(nextRatio=0,resume=null){const serial=++renderSerial;renderTarget=resume?{...resume,chapter}:{chapter,ratio:bounded(nextRatio,0,1)};clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.classList.toggle('custom-stanzas',!!CH[chapter].stanzaStarts);b.replaceChildren();songStop();songIndex=bounded(resume?.songIndex??songIndex,0,CH[chapter].paras.length-1)|0;if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(numbered()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(isBras()||BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
-let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=chapterCaption(chapter);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
+function render(nextRatio=0,resume=null){const serial=++renderSerial;renderTarget=resume?{...resume,chapter}:{chapter,ratio:bounded(nextRatio,0,1)};clearTextSelection();$('current-title').textContent=BOOK.title;$('current-subtitle').textContent=BOOK.zhTitle[prefs.script==='traditional'?0:1]+' · '+(BOOK.creator||'Lu Xun');rendering=true;clearTimeout(saveTimer);let b=$('book');b.classList.toggle('lyrics',BOOK.kind==='song');b.classList.toggle('custom-stanzas',!!CH[chapter].stanzaStarts);b.replaceChildren();songStop();readingPi=0;readingSeg=0;songIndex=bounded(resume?.songIndex??songIndex,0,CH[chapter].paras.length-1)|0;if(chapter===0){let opening=document.createElement('div');opening.className='opening';let h=document.createElement('h1');h.className='zh-title';if(prefs.language==='pt')h.textContent=BOOK.title;else h.append(makeText(BOOK.zhTitle[0],BOOK.zhTitle[1],-2));let sub=document.createElement('div');sub.className='pt-title';sub.textContent=prefs.language==='pt'?(numbered()?'Texto da edição em português':BOOK.kind==='song'?'Versão em português fornecida':'Tradução própria em português'):BOOK.title;let au=document.createElement('div');au.className='author';if(isThreeBody())au.textContent='刘慈欣 · Liu Cixin';else if(isBras()||BOOK.kind==='song'||BOOK.imported)au.textContent=BOOK.creator;else if(BOOK.author[1]===BOOK.creator)au.textContent=BOOK.creator+' · '+BOOK.year;else au.append(makeText(BOOK.author[0],BOOK.author[1],-3),' · '+(BOOK.creator||'Lu Xun')+' · '+BOOK.year);opening.append(h,sub,au);b.append(opening)}
+let sect=document.createElement('section');sect.className='chapter';let h=document.createElement('h2');h.className='chapter-head';let small=document.createElement('small');small.textContent=chapterCaption(chapter);if(BOOK.kind==='song')h.append(small);else if(prefs.language==='pt')h.append(small,CH[chapter].labelPt||String(chapter+1));else{h.append(small,makeText(CH[chapter].labelTrad||CH[chapter].label,CH[chapter].label,-1));if(CH[chapter].labelPt){let sub=document.createElement('div');sub.className='pt-title';sub.style.cssText='font-size:13px;margin-top:4px;font-weight:400';sub.textContent=CH[chapter].labelPt;h.append(sub)}}sect.append(h);if(BOOK.kind==='song')sect.append(songControls());else if(prefs.language==='zh')sect.append(readingControls());CH[chapter].paras.forEach((pair,i)=>{let p=document.createElement('p');if(i===CH[chapter].notesAt){
  const heading=document.createElement('h3');heading.className='pt-title';heading.textContent=prefs.language==='pt'?'Notas do capítulo':'注释 · Notas do capítulo';sect.append(heading)
 }
-if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';if(CH[chapter].stanzaStarts?.includes(i)&&i>0)p.classList.add('stanza-start');p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&prefs.mode==='study'){let tr=document.createElement('div');tr.className='inline-translation';tr.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida';sect.append(tr)}});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
+if(!numbered()&&BOOK.kind!=='song'&&i===CH[chapter].paras.length-1&&chapter===CH.length-1)p.className='date';if(CH[chapter].stanzaStarts?.includes(i)&&i>0)p.classList.add('stanza-start');p.dataset.para=String(i);if(prefs.language==='pt'){p.textContent=(CH[chapter].alignment?.[i]?.[0]||joinTranslation(CH[chapter].translation[i]))||'Tradução não fornecida · '+pair[1]}else p.append(makeText(pair[0],pair[1],i));sect.append(p);if(prefs.language==='zh'&&BOOK.kind!=='song')sect.append(paragraphTools(i));});b.append(sect);refreshRubies();if(BOOK.kind==='song')songPaint();
 let end=document.createElement('div');end.className='chapter-end';let btn=document.createElement('button');btn.className='secondary';btn.textContent=chapter<CH.length-1?(numbered()?'Próximo capítulo →':'Próxima seção →'):'Concluir leitura';btn.onclick=()=>{if(chapter<CH.length-1){go(chapter+1,0)}else{reading=1;restoreRatio(1);updateProgress(true);store();showToast('Leitura concluída!');btn.textContent='✓ Leitura concluída';btn.disabled=true}};end.append(btn);if(chapter===CH.length-1){let lib=document.createElement('button');lib.className='secondary';lib.textContent='Biblioteca';lib.onclick=libraryPanel;end.append(lib)}b.append(end);
 $('prev').disabled=chapter===0;$('next').disabled=chapter===CH.length-1;reading=bounded(renderTarget.ratio,0,1);requestAnimationFrame(()=>{if(serial!==renderSerial)return;restorePosition(renderTarget);requestAnimationFrame(()=>{if(serial!==renderSerial)return;rendering=false;renderTarget=null;updateProgress();store()})})}
 function updateProgress(keep=false){if(!keep)reading=scrollRatio();const n=Math.min(total,start[chapter]+weights[chapter]*reading),pct=Math.round(n/total*100);$('section-label').textContent=chapterCaption(chapter)+(BOOK.kind==='song'||isBras()&&chapter===0?'':' de '+(isBras()?160:CH.length));$('pct').textContent=pct+'%';$('seek').value=Math.round(n/total*1000);$('seek').setAttribute('aria-valuetext',pct+'% do livro')}
 function go(i,r=0){chapter=Math.max(0,Math.min(CH.length-1,i));render(r);store()}
 $('scroll').addEventListener('scroll',()=>{if(rendering)return;updateProgress();clearTimeout(saveTimer);saveTimer=setTimeout(store,180)},{passive:true});
 $('seek').addEventListener('input',e=>{let pos=Number(e.target.value)/1000*total,i=CH.length-1;for(let j=0;j<CH.length;j++){if(pos<start[j]+weights[j]){i=j;break}}let r=(pos-start[i])/weights[i];if(i===chapter){restoreRatio(r);reading=r;updateProgress(true);store()}else go(i,r)});
-$('prev').onclick=()=>go(chapter-1);$('next').onclick=()=>go(chapter+1);$('focus').onclick=()=>setFocus(true);$('focus-exit').onclick=()=>setFocus(false);if($('pinyin-toggle'))$('pinyin-toggle').onclick=()=>{const next=prefs.pinyin==='all'?'off':'all';adjust(()=>{prefs.pinyin=next;refreshRubies()});showToast(next==='all'?'Pinyin acima dos hanzi ativado':'Pinyin ocultado')};
+$('prev').onclick=()=>go(chapter-1);$('next').onclick=()=>go(chapter+1);$('focus').onclick=()=>setFocus(true);$('focus-exit').onclick=()=>setFocus(false);if($('pinyin-toggle'))$('pinyin-toggle').onclick=()=>{const next=prefs.pinyin==='off'?'unknown':prefs.pinyin==='unknown'?'all':'off';adjust(()=>{prefs.pinyin=next;refreshRubies()});showToast(next==='all'?'Pinyin sempre visível':next==='unknown'?'Pinyin apenas nas palavras desconhecidas':'Pinyin ocultado')};
 function setFocus(v){adjust(()=>{prefs.focus=v})}
 function showToast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2500)}
-function openPanel(type,title,subtitle=''){clearTextSelection();if($('overlay').hidden)previousFocus=document.activeElement;$('toast').hidden=true;dialogType=type;$('overlay').dataset.view=type;$('overlay').classList.toggle('review-glass-mode',type==='review');panelMode(type);$('panel-title').textContent=title;$('panel-subtitle').textContent=subtitle;$('panel-subtitle').hidden=!subtitle;$('overlay').hidden=false;$('panel').replaceChildren();$('panel-actions').replaceChildren();$('panel-actions').hidden=true;$('panel').scrollTop=0;$('sheet').scrollTop=0;requestAnimationFrame(()=>{if(activePage){$('panel-title').tabIndex=-1;$('panel-title').focus({preventScroll:true})}else $('close').focus({preventScroll:true})})}
-function closePanel(){let old=previousFocus;$('overlay').hidden=true;dialogType='';$('overlay').classList.remove('apex-page','review-glass-mode');document.body.classList.remove('page-open','dialog-open');activePage='';navActive('reading');if(active)active.classList.remove('is-active');active=null;selected=null;previousFocus=null;if(old&&old.isConnected)old.focus({preventScroll:true})}
+function openPanel(type,title,subtitle=''){if(dialogType==='shadow'&&type!=='shadow'){disposeShadow();stopReadingAudio();}clearTextSelection();if($('overlay').hidden)previousFocus=document.activeElement;$('toast').hidden=true;dialogType=type;$('overlay').dataset.view=type;$('overlay').classList.toggle('review-glass-mode',type==='review');panelMode(type);$('panel-title').textContent=title;$('panel-subtitle').textContent=subtitle;$('panel-subtitle').hidden=!subtitle;$('overlay').hidden=false;$('panel').replaceChildren();$('panel-actions').replaceChildren();$('panel-actions').hidden=true;$('panel').scrollTop=0;$('sheet').scrollTop=0;requestAnimationFrame(()=>{if(activePage){$('panel-title').tabIndex=-1;$('panel-title').focus({preventScroll:true})}else $('close').focus({preventScroll:true})})}
+function closePanel(){if(dialogType==='shadow'){disposeShadow();stopReadingAudio();}let old=previousFocus;$('overlay').hidden=true;dialogType='';$('overlay').classList.remove('apex-page','review-glass-mode');document.body.classList.remove('page-open','dialog-open');activePage='';navActive('reading');if(active)active.classList.remove('is-active');active=null;selected=null;previousFocus=null;if(old&&old.isConnected)old.focus({preventScroll:true})}
 $('close').onclick=closePanel;$('overlay').addEventListener('click',e=>{if(e.target===$('overlay'))closePanel()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('overlay').hidden)closePanel();else if(rangeStart)cancelPick();else if(hasNativeSelection())clearTextSelection();else if(prefs.focus)setFocus(false);return}if(!$('overlay').hidden&&e.key==='Tab'){const f=[...$('sheet').querySelectorAll('button:not(:disabled),input,a[href],summary')],first=f[0],last=f.at(-1);if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault()}else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault()}}else if($('overlay').hidden&&!e.shiftKey&&!hasNativeSelection()&&!['INPUT','BUTTON'].includes(document.activeElement.tagName)){if(e.key==='ArrowLeft'&&chapter>0)go(chapter-1);if(e.key==='ArrowRight'&&chapter<CH.length-1)go(chapter+1)}});
 let rangeStart=null;
@@ -656,12 +657,12 @@ function renderChar(){
    closePanel();rangeStart={pi,a:w.a,b:w.b};paintRange(rangeStart,rangeStart);
    $('pick-bar').hidden=false
  }));
- panel.append(actions,ctx)}panel.append(masterControl(w))}
+ panel.append(actions,ctx)}const col=collocationSection(w.key,w.py);if(col)panel.append(col);panel.append(masterControl(w))}
  let charEnt=checkLevel(s.pair[1][s.i],{});
  const charDetail=studyDisclosure('Detalhes do caractere',false);if(w&&w.b-w.a>1){const summary=charDetail.details.children[0];summary.innerHTML='<span class="compact-character"><span lang="zh">'+safe(s.shown)+'</span> '+toneHTML(s.py)+' <span class="compact-character-meaning">'+safe(s.meaning)+'</span></span>'}
  charDetail.content.innerHTML='<div class="study-character"><div class="mini-glyph" lang="zh">'+safe(s.shown)+'</div><div><div>'+toneHTML(s.py)+'</div><div class="mini-meaning">'+safe(s.meaning)+'</div><div class="study-subtitle">'+(s.shown!==s.ch?'Tradicional: '+safe(s.ch):d[3]!==s.ch?'Simplificado: '+safe(d[3]):'')+'</div>'+(charEnt?.char?'<div class="study-subtitle">Hanzi · primeira ocorrência</div>'+levelHTML(charEnt,'char'):'')+(s.alt?'<div class="alt">Outras leituras: '+altReadingHTML(s.alt)+'</div>':'')+'</div></div>';
  if(!w||w.b-w.a===1)charDetail.details.open=false;
- panel.append(charDetail.details);
+ const components=componentSection(s.pair[1][s.i],s.shown);if(components)charDetail.content.append(components);panel.append(charDetail.details);
  if(s.phrase&&(!w||s.phrase.entry[0].length>w.b-w.a)){
  const p=s.phrase.entry,word=(prefs.script==='traditional'?s.pair[0]:s.pair[1]).slice(s.phrase.at,s.phrase.at+p[0].length);
  panel.append(studySection('Expressão no contexto','<div class="translation-context-zh" lang="zh">'+safe(word)+'</div><div class="translation-context-py">'+pyHTML(p[1].split(' '))+'</div><div class="translation-context">'+safe(p[2])+'</div>'))
@@ -671,7 +672,7 @@ function renderChar(){
  let save=studyBtn(vocab[s.ch]?'✓ Salvo':'Salvar hanzi',()=>{if(vocab[s.ch]){delete vocab[s.ch];save.textContent='Salvar hanzi';showToast('Removido do vocabulário')}else{vocab[s.ch]={py:s.py,meaning:s.meaning,simplified:s.pair[1][s.i]||D[s.ch][3]};save.textContent='✓ Salvo';showToast('Adicionado ao vocabulário')}store()});
  studyActions(w?[sound,save,studyBtn(cards[w.key]?'✓ Na revisão':'Adicionar à revisão',()=>{let pi=CH[chapter].paras.findIndex(p=>p===s.pair);addReview(w,s.pair,pi);$('panel-actions').querySelector('.primary').textContent='✓ Na revisão'},true)]:[sound,save]);
 }
-function speak(t){if(!('speechSynthesis' in window)){showToast('Síntese de voz indisponível neste navegador.');return}let voices=speechSynthesis.getVoices(),voice=voices.find(v=>/^zh[-_]CN/i.test(v.lang))||voices.find(v=>/^zh|cmn/i.test(v.lang));if(!voice){showToast('Nenhuma voz de mandarim disponível no dispositivo.');return}speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang=voice.lang;u.voice=voice;u.rate=.82;u.onerror=()=>showToast('Não foi possível reproduzir a voz.');speechSynthesis.speak(u)}
+function speak(t){stopReadingAudio();if(!('speechSynthesis' in window)){showToast('Síntese de voz indisponível neste navegador.');return}let voices=speechSynthesis.getVoices(),voice=voices.find(v=>/^zh[-_]CN/i.test(v.lang))||voices.find(v=>/^zh|cmn/i.test(v.lang));if(!voice){showToast('Nenhuma voz de mandarim disponível no dispositivo.');return}speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang=voice.lang;u.voice=voice;u.rate=.82;u.onerror=()=>showToast('Não foi possível reproduzir a voz.');speechSynthesis.speak(u)}
 
 function progressOf(b){let pos=b.id===bookId?{chapter,ratio:reading}:positions[b.id]||{chapter:0,ratio:0},sizes=b.chapters.map(c=>c.paras.reduce((n,p)=>n+p[0].length,0)),i=bounded(pos.chapter,0,sizes.length-1)|0;
 return Math.round(100*(sizes.slice(0,i).reduce((x,y)=>x+y,0)+sizes[i]*bounded(pos.ratio,0,1))/Math.max(1,sizes.reduce((x,y)=>x+y,0)))}
@@ -725,7 +726,7 @@ function adjust(fn,redraw=false){
  const serial=++renderSerial;rendering=true;renderTarget=pos;
  requestAnimationFrame(()=>{if(serial!==renderSerial)return;restorePosition(pos);rendering=false;renderTarget=null;updateProgress();store()});
 }
-$('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');settingChoices(p,'Pinyin acima dos hanzi',[['off','Oculto'],['unknown','Desconhecidas'],['all','Sempre']],prefs.pinyin||'off',v=>{adjust(()=>{prefs.pinyin=v},true);$('settings').click()});settingChoices(p,'Modo de leitura',[['immersive','Imersão'],['assisted','Assistido'],['study','Estudo']],prefs.mode,v=>{adjust(()=>{prefs.mode=v;prefs.pinyin=v==='study'?'all':v==='assisted'?'unknown':'off'},true);$('settings').click()});p.append(note('Ative o pinyin acima de cada hanzi a qualquer momento pelo botão Pīn no topo ou escolha o modo completo abaixo.'));let toc=studyBtn('Sumário',tableOfContents);p.append(toc);settingChoices(p,'Tema',[['dark','Escuro'],['light','Branco']],prefs.theme,v=>adjust(()=>prefs.theme=v));settingChoices(p,'Escrita',[['simplified','简体 Simplificado'],['traditional','繁體 Tradicional']],prefs.script,v=>adjust(()=>prefs.script=v,true));const preview=document.createElement('div');preview.className='type-preview';
+$('settings').onclick=()=>{openPanel('settings','Aparência');let p=$('panel');settingChoices(p,'Pinyin acima dos hanzi',[['off','Oculto'],['unknown','Desconhecidas'],['all','Sempre']],prefs.pinyin||'off',v=>{adjust(()=>{prefs.pinyin=v},true);$('settings').click()});settingChoices(p,'Modo de leitura',[['immersive','Imersão'],['assisted','Assistido'],['study','Estudo']],prefs.mode,v=>{adjust(()=>{prefs.mode=v;prefs.pinyin=v==='immersive'?'off':'unknown'},true);$('settings').click()});p.append(note('O botão Pīn alterna entre oculto, apenas desconhecidas e sempre. No modo assistido, o pinyin desaparece ao marcar a palavra como dominada.'));let toc=studyBtn('Sumário',tableOfContents);p.append(toc);settingChoices(p,'Tema',[['dark','Escuro'],['light','Branco']],prefs.theme,v=>adjust(()=>prefs.theme=v));settingChoices(p,'Escrita',[['simplified','简体 Simplificado'],['traditional','繁體 Tradicional']],prefs.script,v=>adjust(()=>prefs.script=v,true));const preview=document.createElement('div');preview.className='type-preview';
  preview.innerHTML='<ruby lang="zh">学<rt>xué</rt>习<rt>xí</rt>中<rt>zhōng</rt>文<rt>wén</rt></ruby>';
  p.append(preview);
  for(const [k,title,min,max] of [['size','Hanzi',20,46],['pySize','Pinyin',9,26],['gutter','Margens laterais',8,64],['vertical','Margens superior e inferior',8,80],['tracking','Entre caracteres',0,10],['paraGap','Entre parágrafos',0,60]]){
@@ -950,7 +951,7 @@ $('language').onclick=()=>toggleLanguage();
 const APEX_DAY=86400000, MASTER=['Nova','Reconhecida','Aprendendo','Familiar','Dominada'];
 let mastery=Object.assign(Object.create(null),stored.mastery||{}),cards=Object.assign(Object.create(null),stored.cards||{}),activity=stored.activity&&typeof stored.activity==='object'?stored.activity:{},imports=Array.isArray(stored.imports)?stored.imports:[];
 for(const k of Object.keys(known)) if(!(k in mastery))mastery[k]=4;
-prefs.mode=['immersive','assisted','study'].includes(prefs.mode)?prefs.mode:'immersive';
+prefs.mode=['immersive','assisted','study'].includes(prefs.mode)?prefs.mode:'assisted';
 let libraryFilter='all',libraryQuery='',activePage='',songIndex=0,songRepeat=false,songRate=.82,songBusy=false,songSerial=0;
 const localDate=(ts=Date.now())=>{let d=new Date(ts);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 function dayStats(){return activity[localDate()]??=( {seconds:0,lookups:0,reviews:0,mastered:0} )}
@@ -992,12 +993,12 @@ const bookCounts=new Map();
 function counts(b){if(bookCounts.has(b.id))return bookCounts.get(b.id);let map=new Map(),dist=[0,0,0,0],n=0;
  for(const c of b.chapters)for(const line of c.tokens)for(const t of line){let k=t[2],level=contextLevel(k,LEX[k]||ensureCatalogEntry(k),t[3])?.l2||0;map.set(k,(map.get(k)||0)+1);dist[level===0?3:level<=2?0:level<=4?1:2]++;n++}
  let r={map,dist,n};bookCounts.set(b.id,r);return r}
-function coverage(b){let c=counts(b),n=0;for(const [k,count] of c.map)if(stage(k)===4)n+=count;return c.n?Math.round(n/c.n*100):0}
+function coverage(b){let c=counts(b),n=0;for(const [k,count] of c.map)if(stage(k)===4)n+=count;return c.n?Math.floor(n/c.n*1000)/10:0}
 function bookDifficulty(b){let c=counts(b),n=c.dist[1]+c.dist[2]+c.dist[3];return n/c.n>.45?'Mais exigente':n/c.n>.22?'Intermediária':'Mais acessível'}
 function bars(b){let {dist,n}=counts(b);return '<div class="hsk-dist" title="Ocorrências por HSK 2.0: básico, intermediário, avançado e fora da lista">'+dist.map((v,i)=>'<span style="flex:'+v+';background:'+['var(--tone2)','var(--tone3)','var(--tone4)','var(--muted)'][i]+'"></span>').join('')+'</div>'}
 function libraryPage(){
  if(!rendering&&$('overlay').hidden)reading=scrollRatio();store();openPanel('library','HSK Books','阅读 · Imersão em mandarim');
- const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';const actions=document.createElement('div');actions.className='library-actions';actions.append(studyBtn('Backup',backupPanel),studyBtn('+ Adicionar',importPanel,true));head.append(actions);p.append(head);const catalogLink=studyBtn('Catálogo HSK · palavras e hanzi',catalogPanel);catalogLink.classList.add('catalog-entry');p.append(catalogLink);
+ const p=$('panel'),head=document.createElement('div');head.className='apex-top';head.innerHTML='<h3>Biblioteca</h3>';const actions=document.createElement('div');actions.className='library-actions';actions.append(studyBtn('Backup',backupPanel),studyBtn('+ Adicionar',importPanel,true));head.append(actions);p.append(head);const catalogLink=studyBtn('Catálogo HSK · palavras e hanzi',catalogPanel);catalogLink.classList.add('catalog-entry');p.append(catalogLink,studyBtn('Radicais e componentes',radicalPanel));
  if(!threeBody)p.append(note('O Problema dos Três Corpos não carregou. Recarregue a página para tentar novamente.'));
  if(!bras)p.append(note('Memórias Póstumas de Brás Cubas não carregou. Recarregue a página para tentar novamente.'));
  if(!djavan)p.append(note('Eu Te Devoro não carregou. Recarregue a página para tentar novamente.'));
@@ -1011,8 +1012,8 @@ function libraryPage(){
  if(!found.length){shelf.append(note('Nenhuma obra encontrada.'));return}
  for(const [label,group] of [['Textos',found.filter(b=>!b.imported&&b.kind!=='song')],['Músicas',found.filter(b=>b.kind==='song')],['Importados',found.filter(b=>b.imported&&b.kind!=='song')]]){
  if(!group.length)continue;let h=document.createElement('h3');h.className='library-group-title';h.textContent=label;shelf.append(h);
- for(const b of group){let pct=progressOf(b),c=counts(b),card=document.createElement('button');card.className='library-item';card.setAttribute('aria-label',b.title+', '+pct+'% lido');card.setAttribute('aria-current',String(b.id===bookId));
- card.innerHTML=cover(b)+'<div class="library-info"><div class="library-title">'+safe(b.title)+'</div><div class="library-meta">'+safe(b.creator||'Lu Xun · '+b.year)+' · '+bookDifficulty(b)+'</div><div class="coverage-line"><strong>'+coverage(b)+'% dominado</strong><span>'+c.map.size+' palavras únicas</span><span>~'+Math.max(1,Math.ceil(c.n/75))+' min</span></div>'+bars(b)+'<div class="library-track"><span style="width:'+pct+'%"></span></div><div class="library-meta library-status">'+(pct===100?'Concluído':pct>0?'Continuar · '+pct+'%':'Começar leitura')+'</div></div>';
+ for(const b of group.sort((a,b)=>coverage(b)-coverage(a))){let pct=progressOf(b),c=counts(b),card=document.createElement('button');card.className='library-item';card.setAttribute('aria-label',b.title+', '+pct+'% lido');card.setAttribute('aria-current',String(b.id===bookId));
+ card.innerHTML=cover(b)+'<div class="library-info"><div class="library-title">'+safe(b.title)+'</div><div class="library-meta">'+safe(b.creator||'Lu Xun · '+b.year)+' · '+bookDifficulty(b)+'</div><div class="coverage-line"><strong class="coverage-badge '+(coverage(b)>=98?'coverage-ready':coverage(b)>=95?'coverage-guided':'coverage-intensive')+'">Você conhece '+coverage(b).toLocaleString('pt-BR')+'% · '+(coverage(b)>=98?'Fluente':coverage(b)>=95?'Assistida':'Intensiva')+'</strong><span>'+c.map.size+' palavras únicas</span><span>~'+Math.max(1,Math.ceil(c.n/75))+' min</span></div>'+bars(b)+'<div class="library-track"><span style="width:'+pct+'%"></span></div><div class="library-meta library-status">'+(pct===100?'Concluído':pct>0?'Continuar · '+pct+'%':'Começar leitura')+'</div></div>';
  card.onclick=()=>selectBook(b.id);shelf.append(card);
  if(b.id==='bras-cubas'){const links=document.createElement('div');links.className='apex-actions';links.append(studyBtn('Sumário · 160 capítulos',()=>{selectBook(b.id);tableOfContents()}));shelf.append(links)}
  if(b.id==='liu-cixin-san-ti-1-2'){
@@ -1023,87 +1024,57 @@ function libraryPage(){
    shelf.append(links);
  }}
  }}
- search.oninput=()=>{libraryQuery=search.value;draw()};draw();p.append(note('Cobertura = ocorrências marcadas como dominadas, não uma medida direta de compreensão. Tempo estimado a 75 palavras/min.'));
+ search.oninput=()=>{libraryQuery=search.value;draw()};draw();p.append(note('Cobertura lexical por ocorrências: ≥98% leitura extensiva; 95–97,9% leitura assistida; abaixo de 95% leitura intensiva. São referências, não garantia de compreensão. Estimativa: 75 palavras/min.'));
 }
 function note(t){let el=document.createElement('p');el.className='apex-muted';el.textContent=t;return el}
-function songStop(){songBusy=false;songSerial++;try{speechSynthesis.cancel()}catch{}}
+function songStop(){stopReadingAudio();songBusy=false;songSerial++;try{speechSynthesis.cancel()}catch{}}
 function songPaint(scroll=false){let rows=$('book').querySelectorAll('.chapter p[data-para]');for(const el of rows)el.classList.toggle('song-active',Number(el.dataset.para)===songIndex);if(scroll)rows[songIndex]?.scrollIntoView({block:'center',behavior:'smooth'});let b=$('song-toggle');if(b)b.textContent=songBusy?'Pausar':'Ouvir verso';let l=$('song-counter');if(l)l.textContent=(songIndex+1)+' / '+rows.length}
 function songPlay(){if(songBusy){songStop();songPaint();return}if(!('speechSynthesis'in window)){showToast('Voz falada indisponível.');return}const voice=speechSynthesis.getVoices().find(v=>/^zh[-_]CN/i.test(v.lang))||speechSynthesis.getVoices().find(v=>/^zh|cmn/i.test(v.lang));if(!voice){showToast('Instale uma voz de mandarim no dispositivo.');return}
  let pair=CH[chapter].paras[songIndex];if(!pair)return;let serial=++songSerial,u=new SpeechSynthesisUtterance(pair[1]);u.voice=voice;u.lang=voice.lang;u.rate=songRate;songBusy=true;songPaint(true);u.onend=()=>{if(serial!==songSerial)return;songBusy=false;if(songRepeat){setTimeout(()=>{if(serial===songSerial&&BOOK.kind==='song')songPlay()},550)}songPaint()};u.onerror=()=>{if(serial===songSerial){songBusy=false;songPaint();showToast('Não foi possível falar o verso.')}};speechSynthesis.speak(u)}
 function songControls(){let w=document.createElement('div');w.className='song-controls';let back=studyBtn('‹ Verso',()=>{songStop();songIndex=Math.max(0,songIndex-1);songPaint(true)}),play=studyBtn('Ouvir verso',songPlay,true);play.id='song-toggle';let next=studyBtn('Verso ›',()=>{songStop();songIndex=Math.min(CH[chapter].paras.length-1,songIndex+1);songPaint(true)}),repeat=studyBtn('Repetir',()=>{songRepeat=!songRepeat;repeat.setAttribute('aria-pressed',String(songRepeat));repeat.textContent=songRepeat?'✓ Repetir':'Repetir'});repeat.setAttribute('aria-pressed',String(songRepeat));
  let rate=document.createElement('select');rate.setAttribute('aria-label','Velocidade da voz');for(const r of [.6,.82,1,1.2]){let o=document.createElement('option');o.value=r;o.textContent=r+'×';o.selected=r===songRate;rate.append(o)}rate.onchange=()=>songRate=Number(rate.value);
  let counter=note('1 / '+CH[chapter].paras.length);counter.id='song-counter';
- w.append(back,play,next,repeat,rate,counter);w.append(studyBtn('Praticar verso',songExercise));return w}
+ w.append(back,play,next,repeat,rate,counter);w.append(studyBtn('Praticar verso',songExercise),studyBtn('Shadowing',()=>{songStop();shadowPanel(songIndex,0)}));return w}
 function songExercise(){songStop();let pair=CH[chapter].paras[songIndex],tokens=CH[chapter].tokens[songIndex];if(!tokens.length)return;let t=tokens[Math.floor(Math.random()*tokens.length)];openPanel('exercise','Completar verso',BOOK.title);let p=$('panel'),prompt=document.createElement('div');prompt.className='apex-review-card';prompt.innerHTML='<div class="review-hanzi">'+safe(pair[1].slice(0,t[0])+'＿＿'+pair[1].slice(t[1]))+'</div>';let inp=document.createElement('input');inp.className='apex-input';inp.placeholder='Digite o hanzi que falta';let result=note('');prompt.append(inp,result);p.append(prompt);studyActions([studyBtn('Mostrar resposta',()=>{result.textContent=t[2]+' · '+t[3].join(' ')}),studyBtn('Conferir',()=>{result.textContent=inp.value.trim()===t[2]?'Correto!':'Resposta: '+t[2]+' · '+t[3].join(' ')},true)])}
-/* Anki SRS Engine (SM-2 with authentic New / Learning / Relearning / Review queues & steps) + Liquid Glass Review Studio */
+/* FSRS-6 with minute learning steps, daily limits and sibling bury. */
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const ANKI_STEPS_MIN=[1,10], ANKI_RELEARN_MIN=[10], ANKI_GRAD_DAYS=1, ANKI_EASY_DAYS=4, ANKI_MIN_EASE=1.3;
-function ankiNorm(card){
-  let st=card.state||'new';
-  if(st==='new'&&card.reps>0)st='review';
-  let ease=clamp(Number(card.ease)||2.5,ANKI_MIN_EASE,3.2);
-  let ivl=Number(card.ivl)||Math.max(0,Math.round(Number(card.s)||0));
-  let step=Number.isInteger(card.step)?card.step:0;
-  return {...card,state:st,ease,ivl,step,reps:card.reps||0,lapses:card.lapses||0};
+const ankiNorm=HSKFSRS.norm;
+function fsrsSchedule(c,g,now=Date.now()){return HSKFSRS.schedule(c,g,now,prefs.retention,prefs.leechLimit)}
+const ankiSchedule=fsrsSchedule;
+function studyConfig(){
+ prefs.dailyNew=clamp(Number(prefs.dailyNew??20)||0,0,200);
+ prefs.retention=clamp(Number(prefs.retention)||.9,.8,.97);
+ prefs.leechLimit=clamp(Number(prefs.leechLimit)||8,2,30);
+ prefs.dailyGoal=[5,10,20,30,45,60].includes(+prefs.dailyGoal)?+prefs.dailyGoal:10;
+ prefs.reviewDirection=['recognition','hanzi','pinyin','mixed'].includes(prefs.reviewDirection)?prefs.reviewDirection:'mixed';
+ prefs.burySiblings=prefs.burySiblings!==false;
+ if(!prefs.studyVersion){prefs.pinyin='unknown';prefs.studyVersion=1;}
 }
-function ankiSchedule(rawCard,g,now=Date.now()){
-  const c=ankiNorm(rawCard);
-  let {state,ease,ivl,step,reps,lapses}=c;
-  const steps=state==='relearning'?ANKI_RELEARN_MIN:ANKI_STEPS_MIN;
-  let dueMs=0;
-  if(state==='new'||state==='learning'||state==='relearning'){
-    if(g===1){
-      step=0;state=state==='relearning'?'relearning':'learning';
-      dueMs=steps[0]*60000;
-    }else if(g===2){
-      state=state==='relearning'?'relearning':'learning';
-      const curMin=steps[Math.min(step,steps.length-1)];
-      const nextMin=steps[Math.min(step+1,steps.length-1)];
-      dueMs=Math.round((step===0&&steps.length>1?(curMin+nextMin)/2:step===0?curMin*1.5:curMin))*60000;
-    }else if(g===3){
-      if(step+1<steps.length){
-        step+=1;state=state==='relearning'?'relearning':'learning';
-        dueMs=steps[step]*60000;
-      }else{
-        state='review';step=0;
-        ivl=c.state==='relearning'?Math.max(1,ivl):ANKI_GRAD_DAYS;
-        dueMs=ivl*APEX_DAY;
-      }
-    }else{
-      state='review';step=0;
-      ivl=c.state==='relearning'?Math.max(ANKI_EASY_DAYS,Math.round((ivl||1)*0.7)+1):ANKI_EASY_DAYS;
-      ease=clamp(ease+0.15,ANKI_MIN_EASE,3.2);
-      dueMs=ivl*APEX_DAY;
-    }
-  }else{
-    if(g===1){
-      lapses+=1;state='relearning';step=0;
-      ease=clamp(ease-0.20,ANKI_MIN_EASE,3.2);
-      ivl=Math.max(1,Math.round((ivl||1)*0.5));
-      dueMs=ANKI_RELEARN_MIN[0]*60000;
-    }else if(g===2){
-      ease=clamp(ease-0.15,ANKI_MIN_EASE,3.2);
-      ivl=Math.max(ivl+1,Math.round((ivl||1)*1.2));
-      dueMs=ivl*APEX_DAY;
-    }else if(g===3){
-      ivl=Math.max(ivl+1,Math.round((ivl||1)*ease));
-      dueMs=ivl*APEX_DAY;
-    }else{
-      ease=clamp(ease+0.15,ANKI_MIN_EASE,3.2);
-      ivl=Math.max(ivl+2,Math.round((ivl||1)*ease*1.3));
-      dueMs=ivl*APEX_DAY;
-    }
-  }
-  return {...c,state,ease,ivl,step,s:ivl||0.5,d:clamp(11-ease*3,1,10),last:now,due:now+dueMs,reps:reps+1,lapses};
-}
-const fsrsSchedule=ankiSchedule;
+studyConfig();
 function dueCards(){
-  const now=Date.now();
-  const rank=s=>s==='learning'||s==='relearning'?0:s==='review'?1:2;
-  return Object.values(cards).filter(c=>c&&c.due<=now).sort((a,b)=>{
-    const ra=rank(a.state||'new'),rb=rank(b.state||'new');
-    return ra!==rb?ra-rb:a.due-b.due;
-  });
+ const now=Date.now(),today=localDate(now),rank=s=>s==='learning'||s==='relearning'?0:s==='review'?1:2;
+ const available=Object.values(cards).filter(c=>c&&c.due<=now&&!c.suspended&&!(c.buriedUntil>now)).sort((a,b)=>rank(a.state)-rank(b.state)||a.due-b.due);
+ let quota=Math.max(0,prefs.dailyNew-(dayStats().newStarted||0));
+ return available.filter(c=>ankiNorm(c).state!=='new'||c.firstDay===today||quota-->0);
+}
+function siblingId(c){const x=c.context;if(!x?.bookId||!Number.isInteger(x.pi))return '';return [x.bookId,x.chapter,x.pi,x.zh].join('|')}
+function tomorrow(){let t=new Date();t.setDate(t.getDate()+1);t.setHours(0,0,0,0);return +t}
+function reviewOptions(){
+ openPanel('review-settings','Preferências de revisão','FSRS-6 · recuperação ativa');
+ const p=$('panel');
+ settingChoices(p,'Direção dos cartões',[['mixed','Mista'],['recognition','Hanzi → PT'],['hanzi','PT → Hanzi'],['pinyin','PT → Pinyin']],prefs.reviewDirection,v=>{prefs.reviewDirection=v;store()});
+ settingRange(p,'Novos cartões por dia',0,100,5,prefs.dailyNew,v=>v+' / dia',v=>{prefs.dailyNew=v;store()});
+ settingRange(p,'Retenção desejada',80,97,1,Math.round(prefs.retention*100),v=>v+'%',v=>{prefs.retention=v/100;store()});
+ settingRange(p,'Suspender após lapsos',2,20,1,prefs.leechLimit,v=>v+' lapsos',v=>{prefs.leechLimit=v;store()});
+ settingChoices(p,'Adiar palavras da mesma frase',[[true,'Sim'],[false,'Não']],prefs.burySiblings,v=>{prefs.burySiblings=v;store()});
+ p.append(note('A meta de retenção afeta novas avaliações. Cartões antigos conservam os vencimentos até serem revisados. A suspensão não apaga cartões.'),studyBtn('Voltar à revisão',()=>reviewPanel(true),true));
+}
+function directionFor(c){if(c.key.startsWith('radical:'))return 'recognition';return prefs.reviewDirection==='mixed'?['recognition','hanzi','recognition','pinyin'][(c.reps||0)%4]:prefs.reviewDirection}
+function normalizeAnswer(v,py=false){let s=String(v||'').trim().toLowerCase().normalize('NFC').replace(/[\s'’·，。,.!?！？-]/g,'');return py?s.replace(/u:/g,'ü').replace(/v/g,'ü'):s}
+function checkProduction(c,val,dir){
+ if(dir==='hanzi')return [c.key,LEX[c.key]?.t].some(v=>v&&normalizeAnswer(v)===normalizeAnswer(val));
+ let expected=(c.py||[]).join(' '),numbered=(c.py||[]).map(v=>{let n=toneNumber(v);return v.normalize('NFD').replace(/[\u0300\u0301\u0304\u030c]/g,'').normalize('NFC')+n}).join(' ');
+ return [expected,numbered,numbered.replace(/5/g,'0')].some(v=>normalizeAnswer(v,true)===normalizeAnswer(val,true));
 }
 function fmtInterval(ms){
   let m=Math.max(1,Math.round(ms/60000));
@@ -1114,16 +1085,16 @@ function fmtInterval(ms){
   if(d<365)return (d/30).toFixed(1).replace(/\.0$/,'')+' m';
   return (d/365).toFixed(1).replace(/\.0$/,'')+' a';
 }
-let reviewRevealed=false,reviewKey='',reviewUndoStack=[],reviewSessionDone=0,reviewFilter='all';
+let reviewAttempt=null,reviewRevealed=false,reviewKey='',reviewUndoStack=[],reviewSessionDone=0,reviewFilter='all';
 function exportReviewAnkiCSV(){
   const esc=s=>'"'+String(s||'').replaceAll('"','""')+'"';
-  const rows=['Hanzi;Pinyin;Portugues;Frase_ZH;Frase_PT;Estado;Ease;Intervalo_Dias;Obra'];
+  const rows=['Hanzi;Pinyin;Portugues;Frase_ZH;Frase_PT;Estado;Estabilidade_FSRS;Intervalo_Dias;Obra;Dificuldade_FSRS;Suspenso'];
   for(const raw of Object.values(cards)){
     const c=ankiNorm(raw);
-    rows.push([c.key,(c.py||[]).join(' '),c.meaning||'',c.context?.zh||'',c.context?.pt||'',c.state,Math.round(c.ease*100)+'%',c.ivl,c.context?.book||''].map(esc).join(';'));
+    rows.push([LEX[c.key]?.s||c.key,(c.py||[]).join(' '),c.meaning||'',c.context?.zh||'',c.context?.pt||'',c.state,c.s,c.ivl,c.context?.book||'',c.d,c.suspended?'sim':'não'].map(esc).join(';'));
   }
   const blob=new Blob(['\ufeff'+rows.join('\n')],{type:'text/csv;charset=utf-8'});
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='apex-reader-anki-deck.csv';a.click();
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='HSK_Books_Anki.csv';a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1500);
   showToast('Baralho exportado para Anki (.csv)');
 }
@@ -1149,14 +1120,20 @@ function seedFromCurrentChapter(limit=8){
   return added;
 }
 function rateCurrentCard(c,grade){
-  reviewUndoStack.push({key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0,prevMastered:dayStats().mastered||0});
+  if(!reviewRevealed)return; const stats=dayStats(),previousStats=JSON.parse(JSON.stringify(stats)),siblings=[];
+  reviewUndoStack.push({key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:stats.reviews||0,prevMastered:stats.mastered||0,previousStats,siblings});
   if(reviewUndoStack.length>30)reviewUndoStack.shift();
-  const next=ankiSchedule(c,grade);
+  const next=fsrsSchedule(c,grade);
+  if(c.state==='new'&&!c.firstDay){next.firstDay=localDate();stats.newStarted=(stats.newStarted||0)+1}
+  if(c.state==='review'){const band=c.ivl>=21?'mature':'young';stats.retention??={};stats.retention[band]??={correct:0,total:0};stats.retention[band].total++;if(grade>1)stats.retention[band].correct++}
+  stats.directions??={};const dir=directionFor(c);stats.directions[dir]=(stats.directions[dir]||0)+1;
+  const id=siblingId(c);if(prefs.burySiblings&&id)for(const other of Object.values(cards)){if(other.key!==c.key&&siblingId(other)===id&&other.due<=tomorrow()&&!other.suspended){siblings.push([other.key,{...other}]);cards[other.key]={...other,buriedUntil:tomorrow()}}}
   cards[c.key]=next;
+  if(next.suspended&&!c.suspended)showToast('Cartão difícil suspenso; reative no baralho.');
   dayStats().reviews=(dayStats().reviews||0)+1;
   reviewSessionDone++;
   const e=LEX[c.key];
-  if(e){
+  if(e&&!c.key.startsWith('radical:')){
     const w={key:c.key,py:c.py,entry:e,trad:e.t||e.trad||c.key};
     setMaster(w,grade===1?Math.min(stage(c.key),1):grade===4?Math.max(stage(c.key),4):grade===3?Math.max(stage(c.key),3):Math.max(stage(c.key),2));
   }
@@ -1169,18 +1146,18 @@ function undoLastReview(){
   cards[last.key]=last.prev;
   if(!last.buried){
     if(last.prevStage!==stage(last.key)&&LEX[last.key])setMaster({key:last.key,entry:LEX[last.key],py:last.prev.py||[]},last.prevStage);
-    dayStats().reviews=last.prevReviews;dayStats().mastered=last.prevMastered;
+    if(last.previousStats)activity[localDate()]=last.previousStats;else{dayStats().reviews=last.prevReviews;dayStats().mastered=last.prevMastered;}for(const [key,val] of last.siblings||[])cards[key]=val;
     reviewSessionDone=Math.max(0,reviewSessionDone-1)
   }
   store();
-  reviewKey=last.key;reviewRevealed=false;
+  reviewKey=last.key;reviewRevealed=false;reviewAttempt=null;
   showToast('Última avaliação desfeita');
   reviewPanel(false);
 }
 function buryCard(c){
   reviewUndoStack.push({buried:true,key:c.key,prev:{...c},prevStage:stage(c.key),prevReviews:dayStats().reviews||0,prevMastered:dayStats().mastered||0});
   const tmr=new Date();tmr.setDate(tmr.getDate()+1);tmr.setHours(4,0,0,0);
-  cards[c.key]={...ankiNorm(c),due:tmr.getTime()};
+  cards[c.key]={...ankiNorm(c),buriedUntil:tomorrow()};
   store();showToast('Cartão adiado para amanhã');reviewPanel(true);
 }
 let seedLevel='all';
@@ -1214,7 +1191,7 @@ function chooseWords(){
 let queueOpen=false,nextReviewTimer,levelFilter='all';
 function reviewPanel(reset=true){
   clearTimeout(nextReviewTimer);
-  if(reset){queueOpen=false;reviewRevealed=false;reviewKey=''}
+  if(reset){queueOpen=false;reviewRevealed=false;reviewAttempt=null;reviewKey=''}
   openPanel('review','Revisão','');
   $('overlay').classList.add('review-glass-mode');
   const p=$('panel'),now=Date.now(),due=dueCards(),all=Object.values(cards).map(ankiNorm);
@@ -1223,7 +1200,7 @@ function reviewPanel(reset=true){
   const cntRev=due.filter(c=>c.state==='review').length;
   const cur=due.length?(due.find(x=>x.key===reviewKey)||due[0]):null;
   const curNorm=cur?ankiNorm(cur):null;
-  if(curNorm)reviewKey=curNorm.key;
+  if(curNorm&&reviewKey!==curNorm.key){reviewKey=curNorm.key;reviewAttempt=null;reviewRevealed=false;}
 
   const wrap=document.createElement('div');wrap.className='lg-wrap';
 
@@ -1238,22 +1215,22 @@ function reviewPanel(reset=true){
     +'</div>';
   const hudTools=document.createElement('div');hudTools.className='lg-hud-tools';
   const vocabBtn=document.createElement('button');vocabBtn.className='lg-chip-btn';vocabBtn.textContent='Vocabulário';vocabBtn.onclick=()=>masteryPanel();
-  hudTools.append(vocabBtn);
+  hudTools.append(vocabBtn,studyBtn('FSRS · Ajustes',reviewOptions));
   hudRow.append(hudTools);
   const totalSess=Math.max(1,reviewSessionDone+due.length);
   const pctDone=Math.min(100,Math.round(reviewSessionDone/totalSess*100));
   const track=document.createElement('div');track.className='lg-progress-track';
   track.innerHTML='<div class="lg-progress-fill" style="width:'+pctDone+'%"></div>';
-  hud.append(hudRow,track);
+  hud.append(hudRow,track,note((dayStats().newStarted||0)+' / '+prefs.dailyNew+' novos iniciados hoje · meta de retenção '+Math.round(prefs.retention*100)+'%'));
   wrap.append(hud);
 
   /* 2. Liquid Glass Flashcard */
   if(!curNorm){
     const empty=document.createElement('div');empty.className='lg-card';
-    const nextDue=all.length?Math.min(...all.map(c=>c.due)):0;
+    const future=all.filter(c=>!c.suspended&&Math.max(c.due,c.buriedUntil||0)>now).map(c=>Math.max(c.due,c.buriedUntil||0));const blocked=all.some(c=>!c.suspended&&c.state==='new'&&c.due<=now);const nextDue=Math.min(...future,...(blocked?[tomorrow()]:[]));const nextDate=Number.isFinite(nextDue)?nextDue:0;
     empty.innerHTML='<div class="lg-badge">'+(all.length?'✓ Parabéns · Baralho em dia':'Baralho vazio')+'</div>'
       +'<div class="lg-meaning">'+(all.length?'Nenhum cartão pendente agora':'Escolha suas primeiras palavras')+'</div>'
-      +'<div class="lg-alt-senses">'+(all.length?'Próxima revisão: '+safe(new Date(nextDue).toLocaleString('pt-BR'))+' · '+reviewSessionDone+' revisões nesta sessão':'Toque em uma palavra durante a leitura ou escolha até oito palavras da seção por nível HSK.')+'</div>';
+      +'<div class="lg-alt-senses">'+(all.length?(nextDate?'Próxima revisão: '+safe(new Date(nextDate).toLocaleString('pt-BR')):'Limite diário atingido ou cartões suspensos.')+' · '+reviewSessionDone+' revisões nesta sessão':'Toque em uma palavra durante a leitura ou escolha até oito palavras da seção por nível HSK.')+'</div>';
     wrap.append(empty);
     const ctaRow=document.createElement('div');ctaRow.className='lg-toolbar';
     const seedBtn=document.createElement('button');seedBtn.className='lg-reveal-btn';seedBtn.textContent='Escolher palavras por HSK';seedBtn.onclick=chooseWords;
@@ -1261,13 +1238,13 @@ function reviewPanel(reset=true){
     ctaRow.append(seedBtn,backBtn);
     if(all.length){const expBtn=document.createElement('button');expBtn.className='lg-chip-btn';expBtn.textContent='Exportar .CSV (Anki)';expBtn.onclick=exportReviewAnkiCSV;ctaRow.append(expBtn)}
     if(reviewUndoStack.length)ctaRow.prepend(studyBtn('Desfazer',undoLastReview));
-    if(nextDue>now)nextReviewTimer=setTimeout(()=>{if(dialogType==='review')reviewPanel(true)},Math.min(2147483647,nextDue-now+100));
+    if(nextDate>now)nextReviewTimer=setTimeout(()=>{if(dialogType==='review')reviewPanel(true)},Math.min(2147483647,nextDate-now+100));
     wrap.append(ctaRow);
   }else{
-    const entry=LEX[curNorm.key];
+    const entry=LEX[curNorm.key],dir=directionFor(curNorm),production=dir!=='recognition',example=rotatingContext(curNorm);
     const stateLabel=curNorm.state==='new'?'Novo':curNorm.state==='relearning'?'Reaprendendo':curNorm.state==='learning'?'Aprendendo':'Revisão';
     const stateColor=curNorm.state==='new'?'var(--anki-new)':curNorm.state==='review'?'var(--anki-rev)':'var(--anki-learn)';
-    const hskTag=hskText(entry);
+    const hskTag=entry?.radical?'Componente':hskText(entry);
     const card=document.createElement('div');card.className='lg-card';
 
     const meta=document.createElement('div');meta.className='lg-card-meta';
@@ -1276,38 +1253,42 @@ function reviewPanel(reset=true){
       +'<span class="lg-badge">'+safe(hskTag)+'</span>';
     card.append(meta);
 
-    const hz=document.createElement('div');hz.className='lg-hanzi';hz.lang=prefs.script==='traditional'?'zh-Hant':'zh-Hans';hz.textContent=prefs.script==='traditional'?entry?.t||curNorm.key:curNorm.key;
+    const hz=document.createElement('div');hz.className='lg-hanzi';hz.lang=prefs.script==='traditional'?'zh-Hant':'zh-Hans';hz.textContent=production&&!reviewRevealed?(curNorm.meaning||entry?.pt?.[0]||'Recupere a palavra'):prefs.script==='traditional'?entry?.t||entry?.s||curNorm.key:entry?.s||curNorm.key; if(production&&!reviewRevealed)hz.classList.add('production-prompt');
     card.append(hz);
+    if(!reviewRevealed){card.append(note(production?(dir==='hanzi'?'Produção · digite o hanzi':'Produção · digite o pinyin com tons ou números'):'Reconhecimento · lembre o significado e a pronúncia antes de revelar'));
+      if(production){const response=input(dir==='hanzi'?'Digite em chinês':'Ex.: ni3 hao3');response.setAttribute('aria-label','Sua resposta');response.autocomplete='off';response.value=reviewAttempt?.value||'';response.oninput=()=>reviewAttempt={value:response.value};response.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();reviewAttempt={value:response.value};reviewRevealed=true;reviewPanel(false)}};card.append(response)}
+    }else if(production){const result=note(reviewAttempt?.value?(checkProduction(curNorm,reviewAttempt.value,dir)?'✓ Resposta correta: ':'Compare sua resposta: ')+reviewAttempt.value:'Você optou por revelar sem digitar.');result.className='production-result';card.append(result)}
+
 
     const audioRow=document.createElement('div');audioRow.className='lg-audio-row';
     const hearWord=document.createElement('button');hearWord.className='lg-chip-btn';hearWord.textContent='Ouvir palavra';hearWord.onclick=()=>speak(curNorm.key);
     audioRow.append(hearWord);
-    if(curNorm.context?.zh){
-      const hearSent=document.createElement('button');hearSent.className='lg-chip-btn';hearSent.textContent='Ouvir frase';hearSent.onclick=()=>speak(curNorm.context.zh);
+    if(reviewRevealed&&example?.zh){
+      const hearSent=document.createElement('button');hearSent.className='lg-chip-btn';hearSent.textContent='Ouvir frase';hearSent.onclick=()=>speak(example.zh);
       audioRow.append(hearSent);
     }
-    card.append(audioRow);
+    if(reviewRevealed)card.append(audioRow);else audioRow.hidden=true;
 
-    if(curNorm.context?.zh){
+    if(reviewRevealed&&example?.zh){
       const ctx=document.createElement('div');ctx.className='lg-context-box';
-      const displayKey=hz.textContent;const escKey=displayKey.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-      const zhHtml=safe(prefs.script==='traditional'?curNorm.context.trad||curNorm.context.zh:curNorm.context.zh).replace(new RegExp(escKey,'g'),'<mark>'+safe(displayKey)+'</mark>');
+      const displayKey=entry?.radical?entry.s:hz.textContent;const escKey=displayKey.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+      const zhHtml=safe(prefs.script==='traditional'?example.trad||example.zh:example.zh).replace(new RegExp(escKey,'g'),'<mark>'+safe(displayKey)+'</mark>');
       ctx.innerHTML='<div class="lg-context-zh" lang="zh-Hans">'+zhHtml+'</div>'
-        +(reviewRevealed&&curNorm.context?.pt?'<div class="lg-context-pt">'+safe(curNorm.context.pt)+'</div>':'');
+        +(example?.pt?'<div class="lg-context-pt">'+safe(example.pt)+'</div>':'');
       card.append(ctx);
     }
 
     if(reviewRevealed){
       const div=document.createElement('div');div.className='lg-divider';card.append(div);
       const back=document.createElement('div');back.className='lg-back';
-      const senses=entry?wordSenses({key:curNorm.key,entry}):[];
+      const senses=entry?wordSenses({key:curNorm.key,entry,py:curNorm.py}):[];
       const mainMeaning=curNorm.meaning||senses[0]||'Sem tradução disponível';
       const extraSenses=senses.filter(s=>s!==mainMeaning).slice(0,3);
       back.innerHTML='<div class="lg-pinyin">'+pyHTML(curNorm.py||entry?.py||[])+'</div>'
         +'<div class="lg-meaning">'+safe(mainMeaning)+'</div>'
         +(extraSenses.length?'<div class="lg-alt-senses">'+safe(extraSenses.join(' · '))+'</div>':'')
-        +'<div class="lg-anki-stats"><span>Facilidade '+Math.round(curNorm.ease*100)+'%</span><span>·</span><span>'+curNorm.reps+' revisões</span><span>·</span><span>'+curNorm.lapses+' lapsos</span></div>';
-      card.insertBefore(back,audioRow);card.insertBefore(div,back);
+        +'<div class="lg-anki-stats"><span>Estabilidade '+(curNorm.s||0).toFixed(1)+' d · Dificuldade '+(curNorm.d||0).toFixed(1)+'/10</span><span>·</span><span>'+curNorm.reps+' revisões</span><span>·</span><span>'+curNorm.lapses+' lapsos</span></div>';
+      card.insertBefore(back,audioRow);card.insertBefore(div,back);const coll=collocationSection(curNorm.key,curNorm.py);if(coll)card.append(coll);card.append(note('De novo = não lembrou; Difícil = lembrou com esforço; Bom = correto; Fácil = imediato.'))
       wrap.append(card);
 
       const ratings=document.createElement('div');ratings.className='lg-ratings';
@@ -1350,7 +1331,7 @@ function reviewPanel(reset=true){
   qPanel.append(qHead);
 
   const qFilters=document.createElement('div');qFilters.className='lg-queue-filters';
-  for(const [fk,fl] of [['all','Todos'],['due','Pendentes'],['new','Novos'],['learning','Aprendendo'],['review','Revisão']]){
+  for(const [fk,fl] of [['all','Todos'],['due','Pendentes'],['new','Novos'],['learning','Aprendendo'],['review','Revisão'],['suspended','Suspensos']]){
     const fb=document.createElement('button');fb.textContent=fl;fb.setAttribute('aria-pressed',String(reviewFilter===fk));
     fb.onclick=()=>{reviewFilter=fk;reviewPanel(false)};
     qFilters.append(fb);
@@ -1366,7 +1347,8 @@ function reviewPanel(reset=true){
   const filtered=all.filter(c=>{
     const e=contextLevel(c.key,LEX[c.key]||ensureCatalogEntry(c.key),c.py), [field,level]=levelFilter.split(':');
     if(levelFilter==='none'?(e?.l2||e?.l3):levelFilter!=='all'&&!matchesLevel(e,field,level))return false;
-    if(reviewFilter==='due')return c.due<=now;
+    if(reviewFilter==='suspended')return !!c.suspended;
+    if(reviewFilter==='due')return due.some(x=>x.key===c.key);
     if(reviewFilter==='new')return c.state==='new';
     if(reviewFilter==='learning')return c.state==='learning'||c.state==='relearning';
     if(reviewFilter==='review')return c.state==='review';
@@ -1379,13 +1361,13 @@ function reviewPanel(reset=true){
   }else{
     for(const c of filtered){
       const item=document.createElement('div');item.className='lg-q-item';
-      const stTxt=c.state==='new'?'Novo':c.state==='review'?'Revisão':'Aprendendo';
+      const stTxt=c.suspended?'Suspenso':c.buriedUntil>now?'Adiado':c.state==='new'?'Novo':c.state==='review'?'Revisão':'Aprendendo';
       const dueTxt=c.due<=now?'Disponível agora':new Date(c.due).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-      item.innerHTML='<span class="lg-q-hanzi" lang="zh-Hans">'+safe(c.key)+'</span>'
-        +'<div class="lg-q-info"><small><strong>'+safe(c.meaning||'')+'</strong></small><small>'+stTxt+' · Facilidade '+Math.round(c.ease*100)+'% · '+safe(dueTxt)+'</small></div>';
+      item.innerHTML='<span class="lg-q-hanzi" lang="zh-Hans">'+safe(LEX[c.key]?.s||c.key)+'</span>'
+        +'<div class="lg-q-info"><small><strong>'+safe(c.meaning||'')+'</strong></small><small>'+stTxt+' · Estabilidade '+(c.s||0).toFixed(1)+' d · '+safe(dueTxt)+'</small></div>';
       const rm=document.createElement('button');rm.className='lg-chip-btn';rm.textContent='Remover';
       rm.onclick=()=>{if(confirm('Remover "'+c.key+'" do baralho Anki?')){delete cards[c.key];store();reviewPanel(false)}};
-      item.append(rm);
+      const suspend=studyBtn(c.suspended?'Reativar':'Suspender',()=>{cards[c.key]={...c,suspended:!c.suspended};store();reviewPanel(true)});item.append(suspend,rm);
       qPanel.append(item);
     }
   }
@@ -1393,7 +1375,7 @@ function reviewPanel(reset=true){
   p.append(wrap);
 }
 document.addEventListener('keydown',e=>{
-  if(dialogType!=='review'||$('overlay').hidden||['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;
+  if(dialogType!=='review'||$('overlay').hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;
   const due=dueCards();if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undoLastReview();return}if(!due.length)return;
   const cur=due.find(x=>x.key===reviewKey)||due[0];if(e.repeat||e.target.closest('button')&&['Enter',' '].includes(e.key))return;
   if((e.key===' '||e.key==='Enter')&&!reviewRevealed){e.preventDefault();reviewRevealed=true;reviewPanel(false)}
@@ -1403,9 +1385,9 @@ document.addEventListener('keydown',e=>{
 
 function dashboard(){openPanel('dashboard','Progresso','Dados registrados neste dispositivo');let p=$('panel'),dates=Object.keys(activity),total=dates.reduce((a,k)=>a+(activity[k].seconds||0),0),lookups=dates.reduce((a,k)=>a+(activity[k].lookups||0),0),reviews=dates.reduce((a,k)=>a+(activity[k].reviews||0),0);
  let mastered=Object.keys(known).filter(k=>stage(k)===4),chars=new Set(mastered.flatMap(k=>Array.from(k).filter(c=>han.test(c)))),stat=document.createElement('div');stat.className='apex-stats';
- for(const [label,value,sub] of [['Dominadas',mastered.length,'Palavras únicas'],['Hanzi em palavras dominadas',chars.size,'Não é teste isolado'],['Tempo ativo',Math.floor(total/60)+' min','Nesta versão'],['Consultas / revisões',lookups+' / '+reviews,'Nesta versão']])stat.innerHTML+='<div class="apex-stat"><span class="apex-muted">'+safe(label)+'</span><strong>'+safe(value)+'</strong><span class="apex-muted">'+safe(sub)+'</span></div>';p.append(stat);
+ for(const [label,value,sub] of [['Dominadas',mastered.length,'Palavras únicas'],['Hanzi em palavras dominadas',chars.size,'Não é teste isolado'],['Tempo ativo',Math.floor(total/60)+' min','Nesta versão'],['Consultas / revisões',lookups+' / '+reviews,'Nesta versão']])stat.innerHTML+='<div class="apex-stat"><span class="apex-muted">'+safe(label)+'</span><strong>'+safe(value)+'</strong><span class="apex-muted">'+safe(sub)+'</span></div>';p.append(stat);p.append(habitPanel());
  let h=document.createElement('h3');h.className='apex-section';h.textContent='Últimos 7 dias';p.append(h);
- let days=Array.from({length:7},(_,i)=>{let d=new Date();d.setDate(d.getDate()-6+i);return [localDate(+d),d]});let max=Math.max(1,...days.map(([k])=>activity[k]?.seconds||0)),chart=document.createElement('div');chart.className='apex-chart';for(let [key,date] of days){let v=activity[key]?.seconds||0,el=document.createElement('div');el.innerHTML='<span>'+Math.floor(v/60)+'m</span><i style="height:'+Math.max(2,v/max*75)+'px"></i><span>'+date.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')+'</span>';chart.append(el)}p.append(chart,note('Tempo ativo com a tela de leitura visível; não contabiliza períodos longos de inatividade.'));
+ let days=Array.from({length:7},(_,i)=>{let d=new Date();d.setDate(d.getDate()-6+i);return [localDate(+d),d]});let max=Math.max(1,...days.map(([k])=>activity[k]?.seconds||0)),chart=document.createElement('div');chart.className='apex-chart';for(let [key,date] of days){let v=activity[key]?.seconds||0,el=document.createElement('div');el.innerHTML='<span>'+Math.floor(v/60)+'m</span><i style="height:'+Math.max(2,v/max*75)+'px"></i><span>'+date.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')+'</span>';chart.append(el)}p.append(chart,note('Tempo ativo em leitura ou revisão; desconta períodos prolongados de inatividade.'));
  let h2=document.createElement('h3');h2.className='apex-section';h2.textContent='Cobertura HSK por grafia';p.append(h2);
  const ctl=document.createElement('div');ctl.className='apex-filter';const barsPanel=document.createElement('div');p.append(ctl,barsPanel);
  function drawHSK(v){ctl.replaceChildren();for(const ver of [2,3]){const btn=studyBtn('HSK '+ver+'.0',()=>drawHSK(ver));btn.setAttribute('aria-pressed',String(v===ver));ctl.append(btn)}
@@ -1482,12 +1464,72 @@ function masteryPanel(){openPanel('vocab','Vocabulário','Domínio compartilhado
  search.oninput=draw;draw()
 }
 
+/* Context variation is mined on demand to avoid bloating initial data or storage. */
+const corpusCache=new Map();
+function corpusExamples(key,reading){
+ const id=key+'|'+pinyinKey(reading||[]);if(corpusCache.has(id))return corpusCache.get(id);
+ const samples=[],pairs=new Map(),seen=new Set();
+ if(key.startsWith('radical:'))return {samples,pairs:[]};
+ for(const book of BOOKS)for(let ci=0;ci<book.chapters.length;ci++){
+  const ch=book.chapters[ci];
+  for(let pi=0;pi<ch.tokens.length;pi++){const ts=ch.tokens[pi],pair=ch.paras[pi];
+   for(let i=0;i<ts.length;i++){const t=ts[i];if(t[2]!==key||reading?.length&&pinyinKey(t[3])!==pinyinKey(reading))continue;
+    const seg=ch.translation?.[pi]?.find(x=>x[0]<=t[0]&&x[1]>=t[1]);
+    if(!seg)continue;
+    const zh=pair[1].slice(seg[0],seg[1]),trad=pair[0].slice(seg[0],seg[1]);if(!seen.has(zh)&&samples.length<12){seen.add(zh);samples.push({zh,trad,pt:seg[2],book:book.title,bookId:book.id,chapter:ci,pi,a:seg[0],b:seg[1]})}
+    for(const neighbor of [ts[i-1],ts[i+1]]){if(!neighbor||neighbor[0]<seg[0]||neighbor[1]>seg[1])continue;const a=Math.min(t[0],neighbor[0]),b=Math.max(t[1],neighbor[1]);if(Math.max(t[0],neighbor[0])!==Math.min(t[1],neighbor[1]))continue;const phrase=pair[1].slice(a,b);if(phrase===key)continue;
+     const x=pairs.get(phrase)||{phrase,n:0,zh,pt:seg[2]};x.n++;pairs.set(phrase,x)}
+   }
+  }
+ }
+ const result={samples,pairs:[...pairs.values()].sort((a,b)=>b.n-a.n).slice(0,2)};if(corpusCache.size>500)corpusCache.clear();corpusCache.set(id,result);return result
+}
+function rotatingContext(c){if(c.key.startsWith('radical:'))return c.context;const {samples}=corpusExamples(c.key,c.py);const list=[c.context,...samples].filter((x,i,a)=>x?.zh&&a.findIndex(y=>y?.zh===x.zh)===i).slice(0,3);return list.length?list[Math.floor(c.reps/2)%list.length]:c.context}
+function collocationSection(k,py){const e=LEX[k]||ensureCatalogEntry(k);if(!e||Math.max(e.l2||0,e.l3||0)<3)return null;const {pairs}=corpusExamples(k,py||e.py);if(!pairs.length)return null;const d=studyDisclosure('Combinações no corpus',false);for(const x of pairs){const el=document.createElement('div');el.className='corpus-pair';el.innerHTML='<strong lang="zh">'+safe(x.phrase)+'</strong> <small>'+x.n+' ocorrência(s) adjacentes</small><div>'+safe(x.zh)+'</div><small>'+safe(x.pt||'')+'</small>';d.content.append(el)}d.content.append(note('Pares observados no texto, não necessariamente expressões fixas.'));return d.details}
+function installRadicals(){for(const x of HSKComponents.deck){const key='radical:'+x.h;LEX[key]={s:x.h,t:x.h,py:[x.py],l2:0,l3:0,pt:[x.pt],radical:true,charFallback:true}}}
+function componentSection(simplified,shown){const item=HSKComponents.decomposition[shown]||(shown===simplified?HSKComponents.decomposition[simplified]:null);if(!item)return studySection('Radical e componentes visuais','<p class="apex-muted">Decomposição ainda não verificada para este caractere.</p>');const sect=studySection('Radical e componentes visuais','');const r=HSKComponents.byGlyph.get(item.rad);sect.append(note('Radical: '+item.rad+(r?' · '+r.pt:'')));const row=document.createElement('div');row.className='component-grid';for(const c of item.parts){const def=HSKComponents.byGlyph.get(c),char=HSK.chars.get(c);const el=document.createElement('div');el.className='component-tile';el.innerHTML='<strong lang="zh">'+safe(c)+'</strong><small>'+safe(def?.pt||char?.[6]?.[0]||'componente gráfico')+'</small>';row.append(el)}sect.append(row,note('Partes visuais para memorização; não constituem explicação etimológica.'));return sect}
+function radicalPanel(){openPanel('radicals','Radicais e componentes','Estudo visual · baralho opcional');const p=$('panel'),search=input('Buscar radical, pinyin ou significado'),list=document.createElement('div');search.type='search';p.append(search,note(HSKComponents.deck.length+' itens de estudo selecionados. Não são uma lista HSK oficial nem um ranking por frequência.'),list);
+ function draw(){list.replaceChildren();const q=search.value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu,'');for(const x of HSKComponents.deck){if(q&&!([x.h,x.py,x.pt,...x.variants].join(' ').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'')).includes(q))continue;const key='radical:'+x.h,row=document.createElement('div');row.className='radical-row';const left=document.createElement('div');left.innerHTML='<strong lang="zh">'+safe(x.h)+'</strong><small>'+safe(x.py)+' · '+safe(x.pt)+(x.variants.length?' · formas: '+safe(x.variants.join(' ')):'')+'</small>';const add=studyBtn(cards[key]?'✓ No baralho':'+ Revisar',()=>{if(cards[key])return;cards[key]={key,py:[x.py],meaning:x.pt,context:{book:'Radicais',zh:x.h,pt:x.pt},due:Date.now(),state:'new',s:0,d:0,reps:0,lapses:0};store();draw()});add.disabled=!!cards[key];row.append(left,add);list.append(row)}}
+ search.oninput=draw;draw();studyActions([studyBtn('Biblioteca',libraryPage),studyBtn('Revisar',()=>reviewPanel(true),true)])
+}
+function habitPanel(){const box=studySection('Meta diária',''),stats=dayStats(),seconds=stats.seconds||0,rate=Math.min(100,100*seconds/(prefs.dailyGoal*60));
+ let streak=0,day=new Date();if(seconds<prefs.dailyGoal*60)day.setDate(day.getDate()-1);while((activity[localDate(+day)]?.seconds||0)>=prefs.dailyGoal*60){streak++;day.setDate(day.getDate()-1)}
+ box.innerHTML+='<div class="habit-summary"><div><strong>'+Math.floor(seconds/60)+' / '+prefs.dailyGoal+' min</strong><small>Hoje</small></div><div><strong>'+streak+' '+(streak===1?'dia':'dias')+'</strong><small>Sequência de metas</small></div></div><div class="library-track"><span style="width:'+rate+'%"></span></div>';
+ const choices=document.createElement('div');choices.className='choices';for(const min of [5,10,20,30,45,60]){const btn=studyBtn(min+'m',()=>{prefs.dailyGoal=min;store();dashboard()});btn.setAttribute('aria-pressed',String(prefs.dailyGoal===min));choices.append(btn)}box.append(choices);
+ const retention=studySection('Retenção observada','');for(const [key,label] of [['young','Jovens · intervalo < 21 d'],['mature','Maduros · intervalo ≥ 21 d']]){let total=0,correct=0;for(const d of Object.values(activity)){total+=d.retention?.[key]?.total||0;correct+=d.retention?.[key]?.correct||0}const el=document.createElement('div');el.className='retention-row';el.innerHTML='<span>'+safe(label)+'</span><strong>'+ (total?(100*correct/total).toFixed(1).replace('.',',')+'% · '+correct+'/'+total:'Sem avaliações')+'</strong>';retention.append(el)}retention.append(note('Acerto = Difícil, Bom ou Fácil em revisão programada. Histórico contado a partir desta atualização; meta FSRS '+Math.round(prefs.retention*100)+'%.'));box.append(retention);return box}
+/* Sentence audio, browser boundaries and local, temporary shadowing. */
+let readingSerial=0,readingBusy=false,readingPi=0,readingSeg=0,readingUtterance=null,shadowStream=null,shadowRecorder=null,shadowURL=null,shadowGeneration=0;
+function clearAudioMarks(){for(const el of $('book').querySelectorAll('.rwl-active,.rwl-token,.rwl-sentence'))el.classList.remove('rwl-active','rwl-token','rwl-sentence')}
+function stopReadingAudio(){readingSerial++;readingBusy=false;readingUtterance=null;clearAudioMarks();const b=$('rwl-play');if(b)b.textContent='Ouvir sentença';try{window.speechSynthesis?.cancel()}catch{}}
+function voiceForChinese(){const voices=window.speechSynthesis?.getVoices()||[];return voices.find(v=>/^zh[-_]CN/i.test(v.lang))||voices.find(v=>/^zh|cmn/i.test(v.lang))}
+function sentenceList(pi){const p=CH[chapter].paras[pi];return CH[chapter].translation[pi]?.length?CH[chapter].translation[pi]:[[0,p[1].length,'']]}
+function readingControls(){const w=document.createElement('div');w.className='rwl-controls';const play=studyBtn('Ouvir sentença',()=>{if(readingBusy)stopReadingAudio();else listenSentence(readingPi,readingSeg)},true);play.id='rwl-play';
+ const next=studyBtn('Próxima ›',()=>{let pi=readingPi,si=readingSeg+1;if(si>=sentenceList(pi).length){pi=Math.min(CH[chapter].paras.length-1,pi+1);si=0}listenSentence(pi,si)}),rate=document.createElement('select');rate.className='apex-input';rate.setAttribute('aria-label','Velocidade de leitura');for(const n of [.6,.7,.8,.9,1,1.1,1.2])rate.add(new Option(n.toFixed(1)+'×',n));rate.value=String(prefs.readRate||.8);rate.onchange=()=>{prefs.readRate=+rate.value;store()};const auto=studyBtn(prefs.readAuto?'✓ Contínuo':'Contínuo',()=>{prefs.readAuto=!prefs.readAuto;auto.textContent=prefs.readAuto?'✓ Contínuo':'Contínuo';auto.setAttribute('aria-pressed',String(!!prefs.readAuto));store()});auto.setAttribute('aria-pressed',String(!!prefs.readAuto));w.append(play,next,rate,auto);return w}
+function paragraphTools(pi){const w=document.createElement('div');w.className='paragraph-tools';const open=studyBtn('Sentenças · ouvir / traduzir',()=>sentencePanel(pi));const listen=studyBtn('▶',()=>listenSentence(pi,0));listen.setAttribute('aria-label','Ouvir primeira sentença do parágrafo '+(pi+1));w.append(listen,open);return w}
+function listenSentence(pi,si,highlight=true){
+ const pair=CH[chapter].paras[pi];if(!pair)return;const seg=sentenceList(pi)[si];if(!seg)return;
+ if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){showToast('Síntese de voz indisponível neste navegador.');return}
+ const voice=voiceForChinese();if(!voice){showToast('Instale ou ative uma voz de mandarim no dispositivo.');return}
+ stopReadingAudio();readingPi=pi;readingSeg=si;const serial=++readingSerial;const [a,b]=seg,txt=pair[1].slice(a,b);
+ const u=new SpeechSynthesisUtterance(txt);readingUtterance=u;u.voice=voice;u.lang=voice.lang;u.rate=Number(prefs.readRate)||.8;readingBusy=true;
+ const p=$('book').querySelector('p[data-para="'+pi+'"]'),spans=Array.from(p?.querySelectorAll('.han')||[]);if(highlight&&p){p.classList.add('rwl-active');for(const h of spans)if(+h.dataset.index>=a&&+h.dataset.index<b)h.classList.add('rwl-sentence');if($('overlay').hidden)p.scrollIntoView({block:'center',behavior:'smooth'})}
+ const btn=$('rwl-play');if(btn)btn.textContent='Parar áudio';
+ u.onboundary=e=>{if(serial!==readingSerial||!highlight||typeof e.charIndex!=='number')return;const index=a+e.charIndex,tk=CH[chapter].tokens[pi]?.find(t=>t[0]<=index&&t[1]>index);for(const h of spans)h.classList.toggle('rwl-token',!!tk&&+h.dataset.index>=tk[0]&&+h.dataset.index<tk[1])};
+ const end=()=>{if(serial!==readingSerial)return;readingBusy=false;readingUtterance=null;clearAudioMarks();for(const h of spans)h.classList.remove('rwl-sentence');if(btn)btn.textContent='Ouvir sentença'};u.onend=()=>{end();if(serial===readingSerial&&highlight&&prefs.readAuto&&$('overlay').hidden){let np=pi,ns=si+1;if(ns>=sentenceList(np).length){np++;ns=0}if(np<CH[chapter].paras.length)setTimeout(()=>{if(serial===readingSerial&&$('overlay').hidden)listenSentence(np,ns)},230)}};u.onerror=()=>{end();if(serial===readingSerial)showToast('Não foi possível ouvir a sentença.')};speechSynthesis.speak(u)
+}
+function disposeShadow(){const prev=$('panel').querySelector('audio');if(prev){prev.pause();prev.removeAttribute('src');prev.load();prev.hidden=true}shadowGeneration++;if(shadowRecorder?.state==='recording')try{shadowRecorder.stop()}catch{}shadowStream?.getTracks().forEach(t=>t.stop());shadowStream=null;shadowRecorder=null;if(shadowURL)URL.revokeObjectURL(shadowURL);shadowURL=null}
+function sentencePanel(pi){openPanel('sentences','Sentenças do parágrafo',BOOK.title);const p=$('panel'),pair=CH[chapter].paras[pi],segs=sentenceList(pi);p.append(note('Tradução disponível sob demanda. O realce de palavra depende dos eventos da voz do navegador.'));
+ for(let i=0;i<segs.length;i++){const [a,b,pt]=segs[i],row=document.createElement('article');row.className='sentence-card';const zh=document.createElement('div');zh.lang='zh';zh.className='sentence-hanzi';zh.textContent=(prefs.script==='traditional'?pair[0]:pair[1]).slice(a,b);const translated=document.createElement('div');translated.className='sentence-pt';translated.hidden=true;translated.textContent=pt||'Tradução não fornecida';const actions=document.createElement('div');actions.className='apex-actions';const toggle=studyBtn('Traduzir',()=>{translated.hidden=!translated.hidden;toggle.textContent=translated.hidden?'Traduzir':'Ocultar tradução'});actions.append(studyBtn('Ouvir',()=>listenSentence(pi,i)),toggle,studyBtn('Shadowing',()=>shadowPanel(pi,i)));row.append(zh,actions,translated);p.append(row)}}
+function shadowPanel(pi,si){stopReadingAudio();disposeShadow();openPanel('shadow','Shadowing','Ouça, repita e compare');const p=$('panel'),[a,b]=sentenceList(pi)[si],zh=CH[chapter].paras[pi][1].slice(a,b),prompt=document.createElement('div');prompt.className='sentence-hanzi';prompt.textContent=zh;const status=note('A gravação fica apenas na memória desta tela. Não é enviada nem avaliada automaticamente.'),player=document.createElement('audio');player.controls=true;player.hidden=true;
+ let chunks=[];const record=studyBtn('Gravar minha voz',async()=>{if(shadowRecorder?.state==='recording'){shadowRecorder.stop();record.textContent='Gravar novamente';return}stopReadingAudio();disposeShadow();const gen=shadowGeneration;try{if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('Microfone não disponível neste navegador.');const stream=await navigator.mediaDevices.getUserMedia({audio:true});if(gen!==shadowGeneration||dialogType!=='shadow'){stream.getTracks().forEach(t=>t.stop());return}shadowStream=stream;shadowRecorder=new MediaRecorder(stream);chunks=[];shadowRecorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};shadowRecorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());if(gen!==shadowGeneration)return;if(shadowURL)URL.revokeObjectURL(shadowURL);shadowURL=URL.createObjectURL(new Blob(chunks,{type:shadowRecorder?.mimeType||'audio/webm'}));player.src=shadowURL;player.hidden=false;status.textContent='Compare sua gravação com a voz de referência.';record.textContent='Gravar novamente'};shadowRecorder.start();record.textContent='Parar gravação';status.textContent='Gravando…';setTimeout(()=>{if(gen===shadowGeneration&&shadowRecorder?.state==='recording')shadowRecorder.stop()},60000)}catch(e){status.textContent='Não foi possível iniciar o microfone. Verifique permissões e HTTPS.';shadowStream?.getTracks().forEach(t=>t.stop())}});
+ p.append(prompt,studyBtn('Ouvir referência',()=>{if(shadowRecorder?.state==='recording')return;listenSentence(pi,si,false)}),record,status,player,studyBtn('Voltar às sentenças',()=>sentencePanel(pi)))}
+
 // Bind the unified navigation to the original reader.
 for(const b of document.querySelectorAll('#apex-nav button'))b.onclick=()=>{songStop();const v=b.dataset.page;if(v==='library')libraryPage();else if(v==='reading')selectBook(bookId);else if(v==='review')reviewPanel();else dashboard()};
 $('toc').onclick=libraryPage;$('vocab').onclick=masteryPanel;
 let lastActivity=Date.now(),lastTick=Date.now();for(const ev of ['pointerdown','scroll','keydown','touchstart'])document.addEventListener(ev,()=>lastActivity=Date.now(),{passive:true,capture:true});
-setInterval(()=>{let now=Date.now(),delta=Math.min(15,Math.max(0,(now-lastTick)/1000));lastTick=now;if(!document.hidden&&$('overlay').hidden&&now-lastActivity<90000){dayStats().seconds+=delta;store()}},10000);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)flushReading();lastTick=Date.now()});
+setInterval(()=>{let now=Date.now(),delta=Math.min(15,Math.max(0,(now-lastTick)/1000));lastTick=now;if(!document.hidden&&($('overlay').hidden||dialogType==='review')&&now-lastActivity<90000){dayStats().seconds+=delta;store()}},10000);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){flushReading();if(dialogType==='shadow')disposeShadow();}lastTick=Date.now()});
 navActive('reading');
 if('speechSynthesis' in window)try{speechSynthesis.getVoices()}catch(e){}
 applyPrefs();render(reading,positions[bookId]);
